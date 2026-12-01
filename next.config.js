@@ -4,10 +4,17 @@ const nextConfig = {
   // Don't advertise the framework in every response
   poweredByHeader: false,
   compress: true,
+  // Images from next/image are served as AVIF or WebP (handoff doc, section 3)
+  images: {
+    formats: ["image/avif", "image/webp"],
+  },
   async redirects() {
     return [
-      { source: "/terms", destination: "/termofuse", permanent: true },
+      // One URL for Terms (handoff doc, section 2)
+      { source: "/termofuse", destination: "/terms", permanent: true },
       { source: "/audit", destination: "/free-website-audit", permanent: true },
+      // The hero test variant is only ever served at / (see src/proxy.js)
+      { source: "/variant-b", destination: "/", permanent: false },
     ];
   },
   async headers() {
@@ -35,6 +42,12 @@ const nextConfig = {
         source,
         headers: [{ key: "X-Robots-Tag", value: "noindex, nofollow" }],
       })),
+      // The private offer page: direct link only, never indexed (handoff doc, section 4).
+      // Deliberately not listed in robots.txt, which is public and would reveal the address.
+      {
+        source: "/founding25",
+        headers: [{ key: "X-Robots-Tag", value: "noindex, nofollow" }],
+      },
       // Long cache for static brand images and icons
       {
         source: "/:file(og-image-1200x630.jpg|favicon.svg|icon.png|icon-192.png|icon-512.png|apple-touch-icon.png)",

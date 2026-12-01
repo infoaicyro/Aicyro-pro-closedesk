@@ -1,10 +1,9 @@
-// src/pages/termofuse.jsx
+// src/pages/terms.jsx (one URL for Terms; /termofuse redirects here)
 "use client";
 
 import React from "react";
 import Seo from "../components/Essential/Seo";
-import Navbar from "../components/Essential/Navbar";
-import Footer from "../components/Essential/Footer";
+import LegalLayout from "../components/Site/LegalLayout";
 import { ShieldCheck, Scale, ExternalLink } from "lucide-react";
 
 export default function TermsOfService() {
@@ -27,6 +26,7 @@ export default function TermsOfService() {
   ];
 
   return (
+    <LegalLayout>
     <div className="relative min-h-screen flex flex-col bg-[var(--background)] text-[var(--foreground)] transition-colors duration-200">
       <Seo
         title="Terms of Service | Aicyro"
@@ -48,7 +48,6 @@ export default function TermsOfService() {
         aria-hidden="true"
       />
 
-      <Navbar />
 
       <main id="main" className="wrap doc relative z-10 flex-grow">
         {/* Document Masthead */}
@@ -314,7 +313,7 @@ export default function TermsOfService() {
         </div>
       </main>
 
-      <Footer />
     </div>
+    </LegalLayout>
   );
 }

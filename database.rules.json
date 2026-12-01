@@ -39,6 +39,10 @@
       "log_retention": {
         ".read": "auth != null && auth.token.role === 'superadmin'",
         ".write": "auth != null && auth.token.role === 'superadmin'"
+      },
+      "site_public": {
+        ".read": true,
+        ".write": "auth != null && auth.token.role === 'superadmin'"
       }
     },
     "tenants": {
@@ -165,6 +169,18 @@
         "createdAt",
         "status"
       ]
+    },
+    "site_events": {
+      ".read": "auth != null && auth.token.role === 'superadmin'",
+      ".indexOn": [
+        "timestamp",
+        "name",
+        "date"
+      ],
+      "$eventId": {
+        ".write": "!data.exists() && newData.exists()",
+        ".validate": "newData.hasChildren(['name', 'timestamp']) && newData.child('name').isString() && newData.child('name').val().length <= 40"
+      }
     }
   }
 }

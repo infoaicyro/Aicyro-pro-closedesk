@@ -3,8 +3,7 @@
 
 import React from "react";
 import Seo from "../components/Essential/Seo";
-import Navbar from "../components/Essential/Navbar";
-import Footer from "../components/Essential/Footer";
+import LegalLayout from "../components/Site/LegalLayout";
 import { ShieldCheck, Lock, ExternalLink } from "lucide-react";
 
 export default function PrivacyPolicy() {
@@ -24,6 +23,7 @@ export default function PrivacyPolicy() {
   ];
 
   return (
+    <LegalLayout>
     <div className="relative min-h-screen flex flex-col bg-[var(--background)] text-[var(--foreground)] transition-colors duration-200">
       <Seo
         title="Privacy Policy | Aicyro"
@@ -45,7 +45,6 @@ export default function PrivacyPolicy() {
         aria-hidden="true"
       />
 
-      <Navbar />
 
       <main id="main" className="wrap doc relative z-10 flex-grow">
         {/* Document Masthead */}
@@ -320,7 +319,7 @@ export default function PrivacyPolicy() {
         </div>
       </main>
 
-      <Footer />
     </div>
+    </LegalLayout>
   );
 }

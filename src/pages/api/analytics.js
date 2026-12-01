@@ -7,6 +7,57 @@ import { safeDbGet } from "../../lib/safeDb";
 import { sanitizeUntrustedTelemetry } from "../../lib/sanitizer";
 import { validateRequestBodySize } from "../../lib/publicEndpointGuard";
 
+// Marketing site events (handoff doc, section 6), sent by src/lib/track.js.
+// Stored append-only under site_events (superadmin-readable), one record per event.
+const SITE_EVENT_NAMES = new Set([
+  "audit_click",
+  "audit_start",
+  "audit_complete",
+  "demo_tab",
+  "calculator_used",
+  "video_play",
+  "recording_play",
+  "founding_submit",
+  "scroll_depth",
+]);
+
+function cleanEventParams(params) {
+  const out = {};
+  if (!params || typeof params !== "object" || Array.isArray(params)) return out;
+  for (const [key, value] of Object.entries(params).slice(0, 12)) {
+    const safeKey = String(key).replace(/[^a-zA-Z0-9_]/g, "").slice(0, 40);
+    if (!safeKey) continue;
+    if (typeof value === "number" && Number.isFinite(value)) out[safeKey] = value;
+    else if (typeof value === "boolean") out[safeKey] = value;
+    else if (typeof value === "string") out[safeKey] = value.replace(/[\r\n]/g, " ").slice(0, 80);
+  }
+  return out;
+}
+
+async function recordSiteEvent(body, res, apiLogger) {
+  const name = String(body.name || "");
+  if (!SITE_EVENT_NAMES.has(name)) {
+    return res.status(400).json({ error: "Unknown site event", code: "INVALID_EVENT" });
+  }
+  const now = new Date();
+  const record = {
+    name,
+    params: cleanEventParams(body.params),
+    pagePath: String(body.pagePath || "/").slice(0, 120),
+    anonId: String(body.anonId || "unknown").replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 80) || "unknown",
+    timestamp: now.toISOString(),
+    date: now.toISOString().split("T")[0],
+  };
+  try {
+    const eventRef = push(ref(db, "site_events"));
+    await set(eventRef, record);
+    return res.status(200).json({ success: true });
+  } catch (error) {
+    apiLogger.warn("analytics", "site_event_write_failed", { error, context: { name } });
+    return res.status(200).json({ success: false });
+  }
+}
+
 export const config = {
   api: {
     bodyParser: {
@@ -98,6 +149,7 @@ async function handler(req, res, apiLogger) {
   try {
     // 2. Untrusted Telemetry Isolation: Strip spoofed privilege claims
     req.body = sanitizeUntrustedTelemetry(req.body);
+    if (req.body.event_type === "site_event") return recordSiteEvent(req.body, res, apiLogger);
     const {
       event_type,
       anonId = "unknown_visitor",

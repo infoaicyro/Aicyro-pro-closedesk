@@ -1,58 +1,13 @@
-import React, { useState } from "react";
-import Seo, { SITE_URL } from "../components/Essential/Seo";
-import Hero from "@/components/Home/Hero";
-import Problem from "@/components/Home/Problem";
-import Popupform from "@/components/Form/Popupform";
-import Navbar from "@/components/Essential/Navbar";
-import Footer from "@/components/Essential/Footer";
-import NightScene from "@/components/Home/NightScene";
-import TheTurn from "@/components/Home/TheTurn";
-import Pricing from "@/components/Home/Pricing";
-import Compare from "@/components/Home/Compare";
-import NotFor from "@/components/Home/NotFor";
-import Trust from "@/components/Home/Trust";
-import Offer from "@/components/Home/Offer";
-import Faq, { faqData } from "@/components/Home/Faq";
+// src/pages/index.jsx
+// Homepage, hero variant A. Visitors in the B half of the hero split test are served
+// /variant-b at this same URL by src/proxy.js.
+import HomePage from "@/components/Home/HomePage";
+import { getHomeStaticProps } from "@/lib/homeProps";
 
-// FAQPage rich result, built from the same answers the FAQ section shows
-const FAQ_SCHEMA = {
-  "@type": "FAQPage",
-  "@id": `${SITE_URL}/#faq`,
-  mainEntity: faqData.map((item) => ({
-    "@type": "Question",
-    name: item.question,
-    acceptedAnswer: { "@type": "Answer", text: item.answer },
-  })),
-};
-import CTA from "@/components/Home/Cta";
+export default function Home(props) {
+  return <HomePage {...props} />;
+}
 
-export default function Home() {
-  const [isPopupOpen, setIsPopupOpen] = useState(false);
-
-  return (
-    <>
-      <Seo path="/" schema={[FAQ_SCHEMA]} />
-
-      <Navbar onOpenPopup={() => setIsPopupOpen(true)} />
-
-      <main id="main" className="relative">
-        <Hero onOpenPopup={() => setIsPopupOpen(true)} />
-        <NightScene />
-        <TheTurn />
-        <Problem />
-        <Pricing />
-        <Compare />
-        <NotFor />
-        <Trust />
-        <Offer onOpenPopup={() => setIsPopupOpen(true)} />
-        <Faq />
-        <CTA />
-      </main>
-
-      <Footer />
-
-      {/* Popup Modal */}
-      <Popupform isOpen={isPopupOpen} onClose={() => setIsPopupOpen(false)} />
-    </>
-  );
+export async function getStaticProps() {
+  return getHomeStaticProps("a");
 }

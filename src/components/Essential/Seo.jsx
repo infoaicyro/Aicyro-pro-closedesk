@@ -6,11 +6,11 @@ import { useRouter } from "next/router";
 export const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL || "https://aicyro.pro").replace(/\/+$/, "");
 
 const SITE_NAME = "CloseDesk by Aicyro";
-const DEFAULT_TITLE = "CloseDesk by Aicyro | 24/7 AI Booking Desk & CRM for Field Service";
+// Homepage title and description (handoff doc, section 3). CloseDesk is not a CRM.
+const DEFAULT_TITLE = "CloseDesk by Aicyro: AI Booking Desk for Home Service";
 const DEFAULT_DESCRIPTION =
-  "CloseDesk answers website visitors in under a second, 24/7, qualifies the job and books it. AI chat, voice agent and CRM for HVAC, plumbing, roofing and more.";
-const DEFAULT_OG_DESCRIPTION =
-  "Turn website visitors into booked jobs, 24/7. Done-for-you AI chat, voice agent and CRM that qualifies every lead and books it, tracked in Pulse.";
+  "CloseDesk answers your phone, website chat and messages when your team can't, then books the job or pages your on-call tech. Done for you.";
+const DEFAULT_OG_DESCRIPTION = DEFAULT_DESCRIPTION;
 const DEFAULT_OG_IMAGE = "/og-image-1200x630.jpg";
 const OG_IMAGE_WIDTH = 1200;
 const OG_IMAGE_HEIGHT = 630;
@@ -36,7 +36,7 @@ const ORGANIZATION = {
   url: `${SITE_URL}/`,
   logo: { "@type": "ImageObject", url: `${SITE_URL}/icon-512.png`, width: 512, height: 512 },
   description:
-    "Aicyro is a global AI product team that builds CloseDesk, an AI-powered CRM, booking desk and business automation platform.",
+    "Aicyro is the product team behind CloseDesk, an AI booking desk for US home-service companies, and its Pulse dashboard.",
 };
 
 const WEBSITE = {
@@ -53,36 +53,18 @@ const SOFTWARE = {
   "@id": `${SITE_URL}/#closedesk`,
   name: "CloseDesk",
   applicationCategory: "BusinessApplication",
-  applicationSubCategory: "CRM",
   operatingSystem: "Web",
   url: `${SITE_URL}/`,
   description:
-    "CloseDesk is an AI-powered CRM and booking desk. It answers website visitors in under a second, 24/7, by chat and voice, qualifies each lead, books the job, notifies the team and logs everything in the Pulse dashboard.",
+    "CloseDesk is an AI booking desk for home-service companies. It picks up the phone, website chat and messages whenever the team can't, finds out what's wrong, and books the job or pages the on-call tech. Aicyro sets it up and runs it.",
   featureList: [
-    "24/7 AI chat and booking desk",
-    "Real-time AI voice agent",
-    "Lead management and sales pipeline",
-    "Pulse analytics and reports",
-    "Workflow automation and notifications",
-    "Multi-tenant data isolation",
+    "Answers phone, website chat and other messaging apps",
+    "After-hours, overflow or every-call coverage",
+    "Books the job or pages the on-call technician",
+    "Pulse dashboard with every conversation and lead",
+    "Done-for-you setup and 60 days of hands-on tuning",
   ],
   provider: { "@id": `${SITE_URL}/#organization` },
-  offers: {
-    "@type": "Offer",
-    name: "Founding 25 founder rate",
-    description:
-      "Done-for-you build included. Monthly rate between $250 and $350, locked for life; exact rate confirmed on a call.",
-    priceCurrency: "USD",
-    priceSpecification: {
-      "@type": "UnitPriceSpecification",
-      minPrice: 250,
-      maxPrice: 350,
-      priceCurrency: "USD",
-      unitCode: "MON",
-    },
-    url: `${SITE_URL}/#pricing`,
-    seller: { "@id": `${SITE_URL}/#organization` },
-  },
 };
 
 /**
@@ -96,7 +78,7 @@ export default function Seo({
   description = DEFAULT_DESCRIPTION,
   ogDescription,
   ogImage = DEFAULT_OG_IMAGE,
-  ogImageAlt = "CloseDesk by Aicyro, the 24/7 AI booking desk for field service businesses",
+  ogImageAlt = "CloseDesk by Aicyro, the AI booking desk for home-service companies",
   path,
   type = "website",
   noindex = false,
@@ -127,7 +109,7 @@ export default function Seo({
   return (
     <Head>
       <title>{title}</title>
-      <meta name="description" content={description} />
+      {description ? <meta name="description" content={description} /> : null}
       <meta
         name="robots"
         content={noindex ? "noindex, nofollow" : "index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1"}
@@ -145,7 +127,7 @@ export default function Seo({
       <meta property="og:type" content={type} />
       <meta property="og:site_name" content={SITE_NAME} />
       <meta property="og:title" content={title} />
-      <meta property="og:description" content={socialDescription} />
+      {socialDescription ? <meta property="og:description" content={socialDescription} /> : null}
       <meta property="og:url" content={pageUrl} />
       <meta property="og:image" content={imageUrl} />
       <meta property="og:image:alt" content={ogImageAlt} />
@@ -157,7 +139,7 @@ export default function Seo({
       {/* Twitter / X */}
       <meta name="twitter:card" content="summary_large_image" />
       <meta name="twitter:title" content={title} />
-      <meta name="twitter:description" content={socialDescription} />
+      {socialDescription ? <meta name="twitter:description" content={socialDescription} /> : null}
       <meta name="twitter:image" content={imageUrl} />
       <meta name="twitter:image:alt" content={ogImageAlt} />
 

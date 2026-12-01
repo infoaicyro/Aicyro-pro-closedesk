@@ -1,25 +1,15 @@
 import { db } from "./firebase";
 import { ref, push } from "firebase/database";
+import { isCriticalLog } from "./alertRules";
 
 // In-memory cache provides burst protection during serverless container lifecycles
 const alertCache = new Map();
 const THROTTLE_WINDOW_MS = 5 * 60 * 1000; // 5 minutes
 
-const CRITICAL_EVENTS = [
-  "lead_routing_failed",
-  "booking_failed",
-  "chatbot_engine_failure",
-  "voice_service_unavailable",
-  "database_unavailable",
-  "cross_tenant_access_attempt"
-];
 
 export async function processSmartAlert(level, eventType, eventName, logEntry) {
   // 1. Identify Target Events
-  const isCritical = 
-    level === "CRITICAL" || 
-    CRITICAL_EVENTS.includes(eventName) || 
-    eventType === "security_audit";
+  const isCritical = isCriticalLog(level, eventType, eventName);
 
   if (!isCritical) return;
 

@@ -212,7 +212,11 @@ const TypewriterBubble = ({ msg, onButtonClick, scrollRef, isProcessing, onSpeak
   );
 };
 
-export default function AicyroChatbot({ tenantId: propTenantId } = {}) {
+// siteMode: Aicyro's own marketing site (handoff doc, section 2). No auto-opening
+// teaser, and the launcher is a small icon instead of the "Need help?" pill.
+// startOpen: open immediately (the site loads this component only when the visitor
+// presses the chat icon). Tenant embeds use neither and behave as before.
+export default function AicyroChatbot({ tenantId: propTenantId, siteMode = false, startOpen = false } = {}) {
   const tenantId = propTenantId 
     || (typeof window !== "undefined" && (window.__CLOSEDESK_TENANT_ID__ || new URLSearchParams(window.location.search).get("tenant") || new URLSearchParams(window.location.search).get("tenant_id")))
     || "default";
@@ -829,7 +833,9 @@ export default function AicyroChatbot({ tenantId: propTenantId } = {}) {
   const currentAvatarSrc = getActiveAvatarSrc();
 
   useEffect(() => { messagesEndRef.current?.scrollIntoView({ behavior: "smooth" }); }, [messages, isTyping]);
-  useEffect(() => { const timer = setTimeout(() => { if (!hasAutoOpened) { setShowPeek(true); setHasAutoOpened(true); } }, 6000); return () => clearTimeout(timer); }, [hasAutoOpened]);
+  useEffect(() => { if (siteMode) return; const timer = setTimeout(() => { if (!hasAutoOpened) { setShowPeek(true); setHasAutoOpened(true); } }, 6000); return () => clearTimeout(timer); }, [hasAutoOpened, siteMode]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => { if (startOpen) openChat(); }, []);
 
   useEffect(() => {
     if (isOpen && messages.length === 0) { setStep(STEPS.AI_CHAT_MODE); addBotMessage(botConfig.greetingMessage, [], true); }
@@ -1216,8 +1222,8 @@ export default function AicyroChatbot({ tenantId: propTenantId } = {}) {
   }
 
   return (
-    <div className={`cdw fixed ${isInIframe ? "bottom-2 right-2" : "bottom-4 right-4 sm:bottom-6 sm:right-6"} z-[99999] flex flex-col items-end gap-3 font-body text-ink`}>
-      {showPeek && !isOpen && (
+    <div className={`cdw fixed ${isInIframe ? "bottom-2 right-2" : siteMode ? "bottom-3 right-3" : "bottom-4 right-4 sm:bottom-6 sm:right-6"} z-[99999] flex flex-col items-end gap-3 font-body text-ink`}>
+      {showPeek && !isOpen && !siteMode && (
         <div className="cdw-teaser cdw-lift w-[288px] max-w-[calc(100vw-2rem)] rounded-panel border border-rule bg-paper-3 p-4">
           <div className="flex items-start gap-3">
             <div onClick={openChat} onMouseEnter={handleAvatarHover} onMouseLeave={handleAvatarLeave} className={`size-10 shrink-0 cursor-pointer overflow-hidden rounded-full bg-paper-2 ${avatarEffect}`}>
@@ -1234,7 +1240,13 @@ export default function AicyroChatbot({ tenantId: propTenantId } = {}) {
         </div>
       )}
 
-      {!isOpen && (
+      {!isOpen && siteMode && (
+        <button type="button" className="cdw-launcher cdw-focus cdw-lift inline-flex size-12 shrink-0 items-center justify-center rounded-full bg-signal text-signal-ink transition-colors hover:bg-[var(--color-accent-hover)]" onClick={openChat} aria-label="Open chat">
+          <svg aria-hidden="true" className="size-[22px]" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z" /></svg>
+        </button>
+      )}
+
+      {!isOpen && !siteMode && (
         <button type="button" className="cdw-focus cdw-lift inline-flex h-11 shrink-0 items-center gap-2 whitespace-nowrap rounded-full bg-signal px-5 text-signal-ink transition-colors hover:bg-[var(--color-accent-hover)]" onClick={openChat} aria-label="Open Chat">
           <svg aria-hidden="true" className="size-5" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z" /></svg>
           <span className="text-[length:var(--text-md)] font-semibold">{botConfig.launcherText}</span>

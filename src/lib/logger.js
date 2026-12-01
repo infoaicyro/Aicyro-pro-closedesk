@@ -1,5 +1,5 @@
 // src/lib/logger.js
-import { processSmartAlert } from "./alertManager"; // 🔥 TICKET 21
+import { isCriticalLog } from "./alertRules"; // 🔥 TICKET 21 (alertManager is loaded only when needed)
 
 export const LOG_LEVELS = {
   DEBUG: "DEBUG",
@@ -258,7 +258,11 @@ export class CloseDeskLogger {
     this._transmitToCentralDatabase(sanitizedEntry);
 
     // 🔥 TICKET 21: Evaluate log for smart alerting in the background
-    processSmartAlert(level, event_type, event_name, sanitizedEntry);
+    if (isCriticalLog(level, event_type, event_name)) {
+      import("./alertManager")
+        .then((m) => m.processSmartAlert(level, event_type, event_name, sanitizedEntry))
+        .catch(() => {});
+    }
   }
 
   debug(type, name, payload) {

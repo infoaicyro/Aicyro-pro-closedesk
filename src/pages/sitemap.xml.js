@@ -6,7 +6,7 @@ const PAGES = [
   { path: "/", changefreq: "weekly", priority: "1.0" },
   { path: "/free-website-audit", changefreq: "monthly", priority: "0.8" },
   { path: "/privacy", changefreq: "yearly", priority: "0.3" },
-  { path: "/termofuse", changefreq: "yearly", priority: "0.3" },
+  { path: "/terms", changefreq: "yearly", priority: "0.3" },
   { path: "/cookie", changefreq: "yearly", priority: "0.3" },
 ];
 

@@ -9,23 +9,12 @@ export default function Document() {
         <meta name="google-site-verification" content="RU9Mmnrs0B-77ZemnbfT7X6KPyc9AF_AszHUc8m9mYo" />
       </Head>
       <body>
+        {/* The public site is light only (handoff doc, section 3), so the old
+            visitor dark-theme switch is no longer applied here. Pulse (/lg)
+            applies its own theme through ThemeProvider. */}
         <script
           dangerouslySetInnerHTML={{
-            __html: `
-              (function () {
-                document.documentElement.classList.add("js");
-                try {
-                  var path = window.location.pathname || "";
-                  if (path.indexOf("/lg") === 0) return;
-                  var theme = localStorage.getItem("closeDesk-theme") || "light";
-                  if (theme === "dark") {
-                    document.documentElement.setAttribute("data-theme", "dark");
-                  } else {
-                    document.documentElement.removeAttribute("data-theme");
-                  }
-                } catch (e) {}
-              })();
-            `,
+            __html: `document.documentElement.classList.add("js");`,
           }}
         />
         <Main />
