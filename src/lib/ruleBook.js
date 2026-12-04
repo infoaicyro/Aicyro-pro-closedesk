@@ -40,7 +40,7 @@ const POLLY_TO_REALTIME = {
 export function toRealtimeVoice(voice) {
   const key = String(voice || "").trim().toLowerCase();
   if (REALTIME_VOICES.includes(key)) return key;
-  return POLLY_TO_REALTIME[key] || "ash";
+  return POLLY_TO_REALTIME[key] || "marin";
 }
 
 // ============================================================================
@@ -272,6 +272,10 @@ export async function getMasterRuleBook(
     photoUploads: true,
     aiVoiceModel: "gpt-realtime-2.1-mini",
     voice: "marin",
+    // Realtime agent voice (OpenAI voice names).
+    voiceAgentVoice: "marin",
+    // Read-aloud voice (Amazon Polly). Mapped to a real Polly voice in /api/tts.
+    botVoice: "ash",
 
     temperature: 0.4,
     strictValidation: false,
@@ -342,10 +346,15 @@ export async function getMasterRuleBook(
           data.additionalConversationalRules || botConfig.additionalConversationalRules,
         basePrompt: data.basePrompt || botConfig.basePrompt,
         tone: data.tone || botConfig.tone,
-        // botVoice may be an Amazon Polly voice (used by read-aloud / TTS); the realtime
-        // voice agent only accepts OpenAI voices, so it gets a matching OpenAI voice.
-        botVoice: data.botVoice || data.voice || botConfig.voice,
-        voice: toRealtimeVoice(data.botVoice || data.voice || botConfig.voice),
+        // Two different voices, deliberately.
+        // botVoice is an Amazon Polly voice used by read-aloud / TTS.
+        // voiceAgentVoice is the OpenAI voice the live realtime agent speaks with,
+        // set in Chatbot Settings. It wins here. The botVoice mapping stays as a
+        // fallback so configs saved before voiceAgentVoice existed keep working.
+        botVoice: data.botVoice || botConfig.botVoice,
+        voice: toRealtimeVoice(
+          data.voiceAgentVoice || data.botVoice || data.voice || botConfig.voice,
+        ),
         voiceChatAgent: voiceActive,
         voiceEnabled: voiceActive,
         photoUploads: photoActive,

@@ -10,6 +10,21 @@ import {
   checkAndReserveBudget,
 } from "../../lib/publicEndpointGuard";
 
+// OpenAI realtime voice name -> closest Amazon Polly neural voice. Keep in step
+// with POLLY_TO_REALTIME in src/lib/ruleBook.js, which maps the other direction.
+const REALTIME_TO_POLLY = {
+  marin: "Ruth",
+  ash: "Matthew",
+  coral: "Joanna",
+  shimmer: "Salli",
+  echo: "Justin",
+  cedar: "Stephen",
+  alloy: "Matthew",
+  ballad: "Stephen",
+  sage: "Joanna",
+  verse: "Justin",
+};
+
 export const config = {
   api: {
     bodyParser: {
@@ -62,10 +77,11 @@ async function handler(req, res, apiLogger) {
   const startTime = Date.now();
 
   try {
-    let safeVoiceId = voiceId;
-    if (String(safeVoiceId).toLowerCase() === "ash") {
-      safeVoiceId = "Matthew"; // Safe fallback for the dashboard preview
-    }
+    // botVoice is shared: the realtime voice agent uses OpenAI voice names, while
+    // this endpoint speaks to Amazon Polly, which does not know any of them. Only
+    // "ash" was handled before, so selecting any other realtime voice sent an
+    // unknown VoiceId to Polly and failed read-aloud. Map them all.
+    let safeVoiceId = REALTIME_TO_POLLY[String(voiceId).toLowerCase()] || voiceId;
 
     const command = new SynthesizeSpeechCommand({
       Engine: "neural",

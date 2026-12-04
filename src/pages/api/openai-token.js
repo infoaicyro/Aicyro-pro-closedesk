@@ -232,7 +232,7 @@ async function handler(req, res, apiLogger) {
           },
           output: {
             format: { type: "audio/pcm", rate: 24000 },
-            voice: botConfig.voice || "ash",
+            voice: botConfig.voice || "marin",
           },
         },
         output_modalities: ["audio"],
@@ -386,7 +386,7 @@ async function handler(req, res, apiLogger) {
           },
           output: {
             format: { type: "audio/pcm", rate: 24000 },
-            voice: botConfig.voice || "ash",
+            voice: botConfig.voice || "marin",
           },
         },
         output_modalities: ["audio"],

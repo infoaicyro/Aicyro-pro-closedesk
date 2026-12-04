@@ -44,6 +44,21 @@ const InfoTooltip = ({ text }) => (
   </span>
 );
 
+// Voices the OpenAI Realtime API accepts for the live voice agent.
+// Mirrors REALTIME_VOICES in src/lib/ruleBook.js; keep the two in step.
+const REALTIME_VOICE_OPTIONS = [
+  { value: "alloy", label: "Alloy" },
+  { value: "ash", label: "Ash" },
+  { value: "ballad", label: "Ballad" },
+  { value: "cedar", label: "Cedar" },
+  { value: "coral", label: "Coral" },
+  { value: "echo", label: "Echo" },
+  { value: "marin", label: "Marin" },
+  { value: "sage", label: "Sage" },
+  { value: "shimmer", label: "Shimmer" },
+  { value: "verse", label: "Verse" },
+];
+
 export default function ChatbotSettings({ onNavigate }) {
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
@@ -71,6 +86,9 @@ export default function ChatbotSettings({ onNavigate }) {
       "1. Acknowledge user input before asking the next question.\n2. Keep responses brief but warm.",
     tone: "Warm, Conversational & Human-like",
     botVoice: "ash",
+    // Realtime voice agent voice. Kept separate from botVoice because botVoice
+    // drives Amazon Polly read-aloud, which does not accept OpenAI voice names.
+    voiceAgentVoice: "marin",
     basePrompt:
       "Act as a friendly, human-like concierge. Build rapport and naturally weave your questions into a conversational flow. Avoid sounding like a strict robotic form.",
     leadCaptureFields: ["Name", "Email", "Phone"],
@@ -235,6 +253,7 @@ export default function ChatbotSettings({ onNavigate }) {
       additionalConversationalRules: ensureValue(config.additionalConversationalRules),
       tone: ensureValue(config.tone),
       botVoice: ensureValue(config.botVoice),
+      voiceAgentVoice: ensureValue(config.voiceAgentVoice),
       basePrompt: ensureValue(config.basePrompt),
       leadCaptureFields: ensureArray(config.leadCaptureFields),
       businessIntelligenceFields: ensureArray(config.businessIntelligenceFields),
@@ -552,6 +571,28 @@ export default function ChatbotSettings({ onNavigate }) {
                   <option value="Justin">Justin (Male, US)</option>
                   <option value="Ruth">Ruth (Female, US)</option>
                   <option value="Stephen">Stephen (Male, US)</option>
+                </select>
+              </div>
+
+              <div className="flex flex-col gap-2">
+                <div className="flex items-center justify-between gap-3">
+                  <span className="cd-label inline-flex items-center">
+                    Voice Agent Voice
+                    <InfoTooltip text="The voice the live AI voice agent speaks with during a call. Separate from Bot Voice, which is only used for text read-aloud." />
+                  </span>
+                </div>
+                <select
+                  name="voiceAgentVoice"
+                  value={config.voiceAgentVoice || "marin"}
+                  onChange={handleInputChange}
+                  aria-label="Voice Agent Voice"
+                  className="cd-select"
+                >
+                  {REALTIME_VOICE_OPTIONS.map((option) => (
+                    <option key={option.value} value={option.value}>
+                      {option.label}
+                    </option>
+                  ))}
                 </select>
               </div>
             </div>
