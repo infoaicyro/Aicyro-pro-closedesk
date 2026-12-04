@@ -207,21 +207,27 @@ async function handler(req, res, apiLogger) {
     const sessionConfig = {
       session: {
         type: "realtime",
-        model: voiceModel,
-        prompt: {
-          id: "pmpt_6a7367d873788195bf7a4e09952104ef0d096b48f283d3cf",
-          version: "3",
-        },
+        // NOTE: `model` is deliberately NOT set here. OpenAI's own generated
+        // payload for this endpoint has no model key in the session; for WebRTC
+        // the model is pinned on the /v1/realtime/calls URL instead, which the
+        // client does using the `model` value returned in this response.
+        //
+        // The stored prompt pmpt_6a7367...(v3) was removed here because OpenAI
+        // retired saved prompts for Realtime: "Saved prompts are no longer
+        // supported. Pass instructions and other configuration directly in the
+        // request." Sending it failed every session outright.
+        //
+        // Behaviour now comes entirely from `instructions`, which getMasterRuleBook
+        // builds. Anything that lived only inside that saved prompt is no longer
+        // applied and has to be moved into the rule book to take effect.
         instructions: sessionSpecificInstructions,
         audio: {
           input: {
             format: { type: "audio/pcm", rate: 24000 },
-            // gpt-4o-mini-transcribe returns the transcript far faster than whisper-1,
-            // so the user's line lands in the UI while the agent is still answering.
-            transcription: { model: "gpt-4o-mini-transcribe" },
-            // Web visitors sit at a laptop or wear a headset. near_field is the lighter
-            // pass and keeps speech onset crisp; far_field smears it and costs latency.
-            noise_reduction: { type: "near_field" },
+            // Must be a REALTIME transcript model. gpt-4o-mini-transcribe belongs
+            // to the Transcription API and is rejected here, failing the session.
+            transcription: { model: "gpt-transcribe" },
+            noise_reduction: { type: "far_field" },
             turn_detection: botConfig.turnDetection,
           },
           output: {
@@ -326,8 +332,8 @@ async function handler(req, res, apiLogger) {
           },
         ],
         // Uncapped replies let the agent monologue, which reads as "slow" to the
-        // visitor even when first audio was fast. Cap it to a long-but-bounded turn.
-        max_output_tokens: 1500,
+        // visitor even when first audio was fast. Cap it to a bounded turn.
+        max_output_tokens: 5624,
         reasoning: { effort: "low" },
       },
     };
@@ -348,25 +354,68 @@ async function handler(req, res, apiLogger) {
     let data = await response.json();
     let activeModel = voiceModel;
 
-    // A pinned model can be rejected two ways: the id is retired, or it conflicts
-    // with the model already pinned by the stored prompt. Neither should take
-    // voice down, so fall back to letting the prompt choose and log it loudly.
+    // A 400 here means OpenAI rejected a field in the session, and the previous
+    // version of this fallback only stripped `model`. That was too narrow: when a
+    // different field was the problem (a transcript model that is not a realtime
+    // model, for example) the retry carried the same bad value and failed too,
+    // taking voice down completely.
+    //
+    // So the retry now drops every tuning field this file adds on top of the
+    // minimum needed to open a session. Losing the tuning is survivable; losing
+    // the call is not. The rejected payload is logged so the cause is visible
+    // instead of guessed at.
     if (!response.ok && response.status === 400) {
-      const { model: _pinnedModel, ...sessionWithoutModel } = sessionConfig.session;
-      apiLogger.warn("voice", "voice_model_pin_rejected", {
+      apiLogger.error("voice", "voice_session_config_rejected", {
         context: { tenantId, attempted_model: voiceModel },
-        metadata: { openai_error: data.error?.message },
+        metadata: {
+          openai_error: data.error?.message,
+          openai_param: data.error?.param,
+          rejected_session: JSON.stringify(sessionConfig.session).substring(0, 1500),
+        },
       });
-      response = await requestClientSecret({ session: sessionWithoutModel });
+
+      // No `model` here either, for the same reason as above: the session object
+      // does not carry one. Only the tuning fields are dropped.
+      const safeSession = {
+        type: "realtime",
+        instructions: sessionConfig.session.instructions,
+        audio: {
+          input: {
+            format: { type: "audio/pcm", rate: 24000 },
+            turn_detection: { type: "server_vad" },
+          },
+          output: {
+            format: { type: "audio/pcm", rate: 24000 },
+            voice: botConfig.voice || "ash",
+          },
+        },
+        output_modalities: ["audio"],
+        tools: sessionConfig.session.tools,
+      };
+
+      response = await requestClientSecret({ session: safeSession });
       data = await response.json();
-      activeModel = "prompt_default";
+      activeModel = `${voiceModel}_degraded`;
+
+      if (response.ok) {
+        apiLogger.warn("voice", "voice_session_opened_degraded", {
+          context: { tenantId },
+        });
+      }
     }
 
     if (!response.ok)
       {
         budget.commit(0);
         concurrency.release();
-        return res.status(response.status).json({ error: data.error?.message });
+        apiLogger.error("voice", "voice_session_failed", {
+          context: { tenantId, status: response.status },
+          metadata: { openai_error: data.error?.message, openai_param: data.error?.param },
+        });
+        return res.status(response.status).json({
+          error: data.error?.message || "Voice session could not be opened.",
+          param: data.error?.param || null,
+        });
       }
 
     budget.commit(500);
@@ -385,7 +434,11 @@ async function handler(req, res, apiLogger) {
       estimatedCostUsd: "unknown",
     });
 
-    res.status(200).json({ ...data, versions: { ...sessionVersions, model: activeModel } });
+    res.status(200).json({
+      ...data,
+      model: voiceModel,
+      versions: { ...sessionVersions, model: activeModel },
+    });
   } catch (error) {
     apiLogger.error("Token Generation Failure:", error);
     if (typeof budget !== 'undefined' && budget?.commit) budget.commit(0);
