@@ -271,23 +271,23 @@ export async function getMasterRuleBook(
     voiceChatAgent: true,
     photoUploads: true,
     aiVoiceModel: "gpt-realtime-2.1-mini",
-    voice: "ash",
+    voice: "marin",
 
     temperature: 0.4,
     strictValidation: false,
 
     // --- LATENCY-TUNED VAD ---
     // silence_duration_ms is the dead air the agent waits after you stop talking
-    // before it starts thinking. It is the single largest source of perceived lag.
-    // threshold 0.8 was so high that quiet speech was missed entirely, forcing
-    // the visitor to repeat themselves, which felt even slower.
+    // before it starts thinking. It was 800ms, the single largest source of lag.
+    // Values below are copied from OpenAI's own generated payload for this model, verbatim, so the
+    // shape is known-accepted rather than inferred. idle_timeout_ms ends a call
+    // the visitor has walked away from instead of holding the session open.
     turnDetection: {
       type: "server_vad",
-      threshold: 0.5,
-      prefix_padding_ms: 200,
-      silence_duration_ms: 600, // validated by scripts/vad_tuning_harness.js
-      create_response: true,
-      interrupt_response: true,
+      threshold: 0.65,
+      prefix_padding_ms: 250,
+      silence_duration_ms: 600,
+      idle_timeout_ms: 10000,
     },
   };
 

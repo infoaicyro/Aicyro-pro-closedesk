@@ -686,7 +686,16 @@ export default function AicyroChatbot({ tenantId: propTenantId, siteMode = false
       };
 
       const offer = await pc.createOffer(); await pc.setLocalDescription(offer);
-      const sdpResponse = await fetch("https://api.openai.com/v1/realtime/calls", { method: "POST", body: offer.sdp, headers: { Authorization: `Bearer ${EPHEMERAL_KEY}`, "Content-Type": "application/sdp" } });
+
+      // The realtime session object carries no model, so for WebRTC the model is
+      // pinned here on the calls URL. Without it the connection falls back to
+      // whatever default the account resolves to, which is how the slow model
+      // ended up serving calls in the first place.
+      const callsUrl = data.model
+        ? `https://api.openai.com/v1/realtime/calls?model=${encodeURIComponent(data.model)}`
+        : "https://api.openai.com/v1/realtime/calls";
+
+      const sdpResponse = await fetch(callsUrl, { method: "POST", body: offer.sdp, headers: { Authorization: `Bearer ${EPHEMERAL_KEY}`, "Content-Type": "application/sdp" } });
 
       if (!sdpResponse.ok) { logVoiceError("WEBRTC_NEGOTIATION", "Failed to negotiate WebRTC connection", await sdpResponse.text()); throw new Error("WebRTC negotiation failed"); }
 
