@@ -16,6 +16,11 @@ import { generateCorrelationId, fetchWithTrace } from "../../lib/tracer";
 const uiLogger = createAiLogger("ChatbotWidget");
 const voiceLogger = createVoiceLogger("VoiceAgent");
 
+// Voice tools that only persist background context. The agent never needs their
+// result to continue speaking, so they are acknowledged optimistically and the
+// network write is allowed to settle after the turn has already moved on.
+const SILENT_VOICE_TOOLS = new Set(["update_prospect_context", "record_privacy_preference"]);
+
 const AVATAR_MAP = {
   ai_spark: "/avatars/ai-spark.svg", bot_classic: "/avatars/bot-classic.svg",
   human_agent: "/avatars/human-agent.svg", minimal_dot: "/avatars/minimal-dot.svg",
@@ -510,11 +515,18 @@ export default function AicyroChatbot({ tenantId: propTenantId, siteMode = false
     setVoiceState("REQUESTING_PERMISSION");
     let localStream;
 
+    // LATENCY: the session token round-trip does not depend on the microphone, so
+    // it is kicked off in parallel with the permission prompt instead of after it.
+    const tokenPromise = fetchWithTrace("/api/openai-token", { method: "POST", headers: { "Content-Type": "application/json", "x-tenant-id": tenantId }, body: JSON.stringify({ session_id: firebaseDbId }) }, txId)
+      .then(async (r) => ({ ok: r.ok, body: await r.json() }))
+      .catch((err) => ({ ok: false, body: { error: err?.message || "Token request failed" } }));
+
     try {
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error("UNSUPPORTED_BROWSER");
       localStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
       callLogger.info("voice_lifecycle", "mic_permission_granted");
     } catch (error) {
+      tokenPromise.catch(() => {});
       setVoiceState("PERMISSION_DENIED");
       callLogger.error("voice_lifecycle", "mic_permission_denied", { error });
       logVoiceError("MIC_PERMISSION", "Microphone access denied or failed", error.message || error.name);
@@ -523,8 +535,9 @@ export default function AicyroChatbot({ tenantId: propTenantId, siteMode = false
 
     setVoiceState("PROCESSING");
     try {
-      const tokenResponse = await fetchWithTrace("/api/openai-token", { method: "POST", headers: { "Content-Type": "application/json", "x-tenant-id": tenantId }, body: JSON.stringify({ session_id: firebaseDbId }) }, txId);
-      const data = await tokenResponse.json();
+      const tokenResult = await tokenPromise;
+      const tokenResponse = { ok: tokenResult.ok };
+      const data = tokenResult.body;
 
       if (!tokenResponse.ok) {
         logVoiceError("TOKEN_FETCH", "Failed to fetch OpenAI token", data.error);
@@ -534,7 +547,7 @@ export default function AicyroChatbot({ tenantId: propTenantId, siteMode = false
       const EPHEMERAL_KEY = data.client_secret?.value || data.value;
       if (data.versions) telemetryRef.current.versions = data.versions;
 
-      const pc = new RTCPeerConnection();
+      const pc = new RTCPeerConnection({ iceServers: [{ urls: "stun:stun.l.google.com:19302" }] });
       const audioEl = new Audio();
       audioEl.autoplay = true; audioEl.muted = isMuted;
       pc.ontrack = (e) => {
@@ -627,20 +640,35 @@ export default function AicyroChatbot({ tenantId: propTenantId, siteMode = false
 
             uiLogger.info("ai_tool", "tool_call_started", { context: { tool_name: event.name, tool_call_id: event.call_id }, metadata: { args: parsedArgs } });
 
-            fetchWithTrace("/api/sync-voice", { method: "POST", headers: { "Content-Type": "application/json", "x-tenant-id": tenantId }, body: JSON.stringify({ session_id: firebaseDbId, tool_name: event.name, tool_args: parsedArgs }) }, toolTxId)
+            const sendToDc = (payload) => {
+              if (dataChannel.readyState === "open") dataChannel.send(JSON.stringify(payload));
+            };
+            const replyToModel = (output) => {
+              sendToDc({ type: "conversation.item.create", item: { type: "function_call_output", call_id: event.call_id, output: JSON.stringify(output) } });
+              sendToDc({ type: "response.create" });
+            };
+
+            // LATENCY: these tools only write background context. Their result never
+            // changes what the agent says next, so blocking the turn on a server
+            // round-trip adds a silent stall mid-conversation for nothing. Acknowledge
+            // the model instantly and let the write finish in the background.
+            const isSilentTool = SILENT_VOICE_TOOLS.has(event.name);
+            if (isSilentTool) replyToModel({ success: true });
+
+            const toolRequest = fetchWithTrace("/api/sync-voice", { method: "POST", headers: { "Content-Type": "application/json", "x-tenant-id": tenantId }, body: JSON.stringify({ session_id: firebaseDbId, tool_name: event.name, tool_args: parsedArgs }) }, toolTxId);
+
+            toolRequest
               .then((res) => res.json())
               .then((result) => {
                 const duration_ms = Date.now() - toolStart;
                 uiLogger.info("ai_tool", "tool_call_success", { context: { tool_name: event.name, tool_call_id: event.call_id, result_status: "success" }, duration_ms });
                 if (turnMetricsRef.current) turnMetricsRef.current.tools.push({ name: event.name, duration_ms });
-                dataChannel.send(JSON.stringify({ type: "conversation.item.create", item: { type: "function_call_output", call_id: event.call_id, output: JSON.stringify(result) } }));
-                dataChannel.send(JSON.stringify({ type: "response.create" }));
+                if (!isSilentTool) replyToModel(result);
               })
               .catch((err) => {
                 const duration_ms = Date.now() - toolStart;
                 uiLogger.error("ai_tool", "tool_call_failed", { error: err, context: { tool_name: event.name, tool_call_id: event.call_id, result_status: "failed" }, duration_ms });
-                dataChannel.send(JSON.stringify({ type: "conversation.item.create", item: { type: "function_call_output", call_id: event.call_id, output: JSON.stringify({ success: false, error: "Backend error" }) } }));
-                dataChannel.send(JSON.stringify({ type: "response.create" }));
+                if (!isSilentTool) replyToModel({ success: false, error: "Backend error" });
               });
           }
 

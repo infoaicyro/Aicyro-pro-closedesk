@@ -276,11 +276,18 @@ export async function getMasterRuleBook(
     temperature: 0.4,
     strictValidation: false,
 
+    // --- LATENCY-TUNED VAD ---
+    // silence_duration_ms is the dead air the agent waits after you stop talking
+    // before it starts thinking. It is the single largest source of perceived lag.
+    // threshold 0.8 was so high that quiet speech was missed entirely, forcing
+    // the visitor to repeat themselves, which felt even slower.
     turnDetection: {
       type: "server_vad",
-      threshold: 0.8,
-      prefix_padding_ms: 300,
-      silence_duration_ms: 800,
+      threshold: 0.5,
+      prefix_padding_ms: 200,
+      silence_duration_ms: 600, // validated by scripts/vad_tuning_harness.js
+      create_response: true,
+      interrupt_response: true,
     },
   };
 

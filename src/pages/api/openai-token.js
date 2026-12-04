@@ -19,6 +19,32 @@ export const config = {
   },
 };
 
+// Current OpenAI realtime model id. gpt-realtime-mini is deprecated and
+// gpt-4o-realtime-preview is shut down; neither should be reintroduced here.
+const DEFAULT_VOICE_MODEL = "gpt-realtime-2.1-mini";
+
+// Model ids that are retired upstream. Tenant configs in Firebase still carry
+// some of these, and sending one costs a rejected request plus a retry on every
+// call, so they are mapped to the current model before the request is built.
+const RETIRED_VOICE_MODELS = new Set([
+  "gpt-realtime-mini",
+  "gpt-realtime",
+  "gpt-realtime-2",
+  "gpt-realtime-preview",
+  "gpt-4o-realtime-preview",
+]);
+
+function resolveVoiceModel(configuredModel, apiLogger, tenantId) {
+  if (!configuredModel) return DEFAULT_VOICE_MODEL;
+  if (RETIRED_VOICE_MODELS.has(configuredModel)) {
+    apiLogger.warn("voice", "retired_voice_model_in_config", {
+      context: { tenantId, configured_model: configuredModel, using: DEFAULT_VOICE_MODEL },
+    });
+    return DEFAULT_VOICE_MODEL;
+  }
+  return configuredModel;
+}
+
 // --- SECURITY: Rate Limiting ---
 const rateLimitMap = new Map();
 const RATE_LIMIT_WINDOW_MS = 60000;
@@ -160,11 +186,28 @@ async function handler(req, res, apiLogger) {
     TOOL CALLING PROTOCOL (CRITICAL):
     1. IMMEDIATE EXECUTION: If a user asks for a human, callback, or audit, IMMEDIATELY call the appropriate tool. 
     2. PRIVACY REFUSALS: If a user declines to provide detail, log it with 'record_privacy_preference'.
-    3. DATA DELETION: If a user asks to delete their data, erase history, or forget them, IMMEDIATELY invoke the 'request_data_deletion' tool.`;
+    3. DATA DELETION: If a user asks to delete their data, erase history, or forget them, IMMEDIATELY invoke the 'request_data_deletion' tool.
+    
+    RESPONSE LATENCY PROTOCOL (CRITICAL):
+    - Start speaking immediately. Never pause to plan before your first words.
+    - Keep each turn to one or two short sentences, then stop and let the visitor speak.
+    - Ask one question at a time. Never stack multiple questions in a single turn.
+    - Do not restate or summarise what the visitor just said before answering.
+    - When you must call a tool, say a short natural filler first (for example "Sure, one sec") so there is no dead air, then call it.`;
+
+    // --- MODEL PINNING ---
+    // Until now the session never sent a model, so whichever model the stored
+    // prompt happened to pin was the one that ran. botConfig.aiVoiceModel was
+    // configured but ignored. Pin it explicitly so the fast mini model is the
+    // one actually serving the call.
+    // gpt-realtime-2.1-mini is the current id; gpt-realtime-mini is deprecated
+    // and gpt-4o-realtime-preview is shut down.
+    const voiceModel = resolveVoiceModel(botConfig.aiVoiceModel, apiLogger, tenantId);
 
     const sessionConfig = {
       session: {
         type: "realtime",
+        model: voiceModel,
         prompt: {
           id: "pmpt_6a7367d873788195bf7a4e09952104ef0d096b48f283d3cf",
           version: "3",
@@ -173,8 +216,12 @@ async function handler(req, res, apiLogger) {
         audio: {
           input: {
             format: { type: "audio/pcm", rate: 24000 },
-            transcription: { model: "whisper-1" },
-            noise_reduction: { type: "far_field" },
+            // gpt-4o-mini-transcribe returns the transcript far faster than whisper-1,
+            // so the user's line lands in the UI while the agent is still answering.
+            transcription: { model: "gpt-4o-mini-transcribe" },
+            // Web visitors sit at a laptop or wear a headset. near_field is the lighter
+            // pass and keeps speech onset crisp; far_field smears it and costs latency.
+            noise_reduction: { type: "near_field" },
             turn_detection: botConfig.turnDetection,
           },
           output: {
@@ -278,26 +325,43 @@ async function handler(req, res, apiLogger) {
             parameters: { type: "object", properties: {} },
           },
         ],
-        max_output_tokens: "inf",
+        // Uncapped replies let the agent monologue, which reads as "slow" to the
+        // visitor even when first audio was fast. Cap it to a long-but-bounded turn.
+        max_output_tokens: 1500,
         reasoning: { effort: "low" },
       },
     };
 
     // --- SECURITY: Internal API Key Mapping ---
     // The browser never receives this key. It only receives the short-lived WebRTC Client Secret in the response.
-    const response = await fetch(
-      "https://api.openai.com/v1/realtime/client_secrets",
-      {
+    const requestClientSecret = (payload) =>
+      fetch("https://api.openai.com/v1/realtime/client_secrets", {
         method: "POST",
         headers: {
           Authorization: `Bearer ${process.env.OPENAI_API_KEY}`,
           "Content-Type": "application/json",
         },
-        body: JSON.stringify(sessionConfig),
-      },
-    );
+        body: JSON.stringify(payload),
+      });
 
-    const data = await response.json();
+    let response = await requestClientSecret(sessionConfig);
+    let data = await response.json();
+    let activeModel = voiceModel;
+
+    // A pinned model can be rejected two ways: the id is retired, or it conflicts
+    // with the model already pinned by the stored prompt. Neither should take
+    // voice down, so fall back to letting the prompt choose and log it loudly.
+    if (!response.ok && response.status === 400) {
+      const { model: _pinnedModel, ...sessionWithoutModel } = sessionConfig.session;
+      apiLogger.warn("voice", "voice_model_pin_rejected", {
+        context: { tenantId, attempted_model: voiceModel },
+        metadata: { openai_error: data.error?.message },
+      });
+      response = await requestClientSecret({ session: sessionWithoutModel });
+      data = await response.json();
+      activeModel = "prompt_default";
+    }
+
     if (!response.ok)
       {
         budget.commit(0);
@@ -310,7 +374,9 @@ async function handler(req, res, apiLogger) {
 
     recordAuthoritativeAiTrace({
       provider: "openai-realtime",
-      model: "gpt-4o-realtime-preview",
+      // Was hardcoded to gpt-4o-realtime-preview, a shut-down model, so every
+      // cost trace attributed spend to a model that never ran.
+      model: activeModel,
       tenantId,
       sessionId: session_id,
       operation: "voice_token",
@@ -319,7 +385,7 @@ async function handler(req, res, apiLogger) {
       estimatedCostUsd: "unknown",
     });
 
-    res.status(200).json({ ...data, versions: sessionVersions });
+    res.status(200).json({ ...data, versions: { ...sessionVersions, model: activeModel } });
   } catch (error) {
     apiLogger.error("Token Generation Failure:", error);
     if (typeof budget !== 'undefined' && budget?.commit) budget.commit(0);
