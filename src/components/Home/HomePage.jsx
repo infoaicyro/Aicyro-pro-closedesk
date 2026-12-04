@@ -12,6 +12,8 @@ import { EXPERIMENT_COOKIE, writeCookie, clearCookie } from "@/lib/track";
 import Demo from "./Demo";
 import LostDay from "./LostDay";
 import { VideoEmbed } from "./MediaPlayers";
+import CompareTable from "./CompareTable";
+import { coreAnswers, faqSchema } from "@/content/answers";
 
 function PhoneIcon() {
   return (
@@ -54,8 +56,21 @@ const DOUBTS = [
   ["Who are you?", "Aicyro, a product team based in Pakistan that works only with US home-service companies. Our working day is your night. Every call with you happens in your business hours."],
   ["Who owns the leads and recordings?", "You do, in writing. Every lead, transcript and booking belongs to your business."],
 ];
+// Covered in more detail by the answer-first entry from src/content/answers.js.
+const SUPERSEDED_DOUBTS = new Set(["I already have an answering service."]);
 // Added only once legal approves the wording (handoff doc, section 5).
 const RECORDING_DOUBT = ["Are calls recorded?", "Callers are told at the start and can opt out."];
+
+// Setup steps: rendered in the "You approve it" rail and as HowTo JSON-LD.
+const STEPS = [
+  ["Step 1 · Us", "Audit", "We look at how leads reach you now and where they slip away."],
+  ["Step 2 · You, 1 call", "Your rules", "Services, hours, service area, who's on call, and what it may and may not say."],
+  ["Step 3 · Us", "Build and connect", "Phone line, website, messaging, calendar and your software. Tested on your real scenarios."],
+  ["Step 4 · Both", "Live, then tuned", "You sign off and it starts answering. We review conversations with you for 60 days."],
+];
+
+// HowTo JSON-LD removed: Google dropped HowTo rich results in Sept 2023, and this is a
+// sales onboarding flow rather than a task the reader performs. The visible #setup section stays.
 
 export default function HomePage({
   hero,
@@ -75,16 +90,17 @@ export default function HomePage({
     else clearCookie(EXPERIMENT_COOKIE);
   }, [experiment]);
 
-  const doubts = callRecordingQuestionApproved ? [...DOUBTS, RECORDING_DOUBT] : DOUBTS;
-  const faqSchema = {
-    "@type": "FAQPage",
-    "@id": `${SITE_URL}/#faq`,
-    mainEntity: doubts.map(([q, a]) => ({ "@type": "Question", name: q, acceptedAnswer: { "@type": "Answer", text: a } })),
-  };
+  // Answer-first buyer questions come first (what AI engines and voice assistants quote),
+  // then the objections from the design.
+  const doubts = [
+    ...coreAnswers({ pricing, daysToLive }),
+    ...DOUBTS.filter(([q]) => !SUPERSEDED_DOUBTS.has(q)),
+    ...(callRecordingQuestionApproved ? [RECORDING_DOUBT] : []),
+  ];
 
   return (
     <SiteLayout onHome>
-      <Seo path="/" schema={[faqSchema]} />
+      <Seo path="/" schema={[faqSchema(`${SITE_URL}/#faq`, doubts)]} />
 
       {/* Hero: headline, subheadline and image come from settings (swappable, split-tested) */}
       <section className="hero">
@@ -220,24 +236,23 @@ export default function HomePage({
       )}
 
       {/* After the proof band the design drops this band's top padding; after the dark section it keeps it. */}
-      <section className="band" style={proof && proof.quote ? { paddingTop: 0 } : undefined}>
+      <section className="band" id="setup" style={proof && proof.quote ? { paddingTop: 0 } : undefined}>
         <div className="wrap col" style={{ gap: 36 }}>
           <div className="col intro">
-            <h2>You approve it. We do the rest.</h2>
+            <h2>How does CloseDesk get set up? You approve it, we do the rest.</h2>
             <p className="lead">Setup is our job. Your part is answering questions about how you run your shop.</p>
           </div>
           <ol className="rail">
-            <li><span className="mono">Step 1 · Us</span><h3>Audit</h3><p>We look at how leads reach you now and where they slip away.</p></li>
-            <li><span className="mono">Step 2 · You, 1 call</span><h3>Your rules</h3><p>Services, hours, service area, who&apos;s on call, and what it may and may not say.</p></li>
-            <li><span className="mono">Step 3 · Us</span><h3>Build and connect</h3><p>Phone line, website, messaging, calendar and your software. Tested on your real scenarios.</p></li>
-            <li><span className="mono">Step 4 · Both</span><h3>Live, then tuned</h3><p>You sign off and it starts answering. We review conversations with you for 60 days.</p></li>
+            {STEPS.map(([who, name, text]) => (
+              <li key={name}><span className="mono">{who}</span><h3>{name}</h3><p>{text}</p></li>
+            ))}
           </ol>
         </div>
       </section>
 
       <section className="band" id="faq" style={{ paddingTop: 0 }}>
         <div className="wrap col" style={{ gap: 28 }}>
-          <h2 className="intro">Fair questions.</h2>
+          <h2 className="intro">Fair questions, straight answers.</h2>
           <div className="doubts">
             {doubts.map(([q, a]) => (
               <div className="doubt" key={q}><h3>{q}</h3><p>{a}</p></div>
@@ -290,18 +305,10 @@ export default function HomePage({
       <section className="band" id="compare">
         <div className="wrap col" style={{ gap: 28 }}>
           <h2 className="intro">What happens to a call nobody can pick up.</h2>
-          <div className="tablewrap">
-            <table className="cmp">
-              <thead><tr><th scope="col"></th><th scope="col" className="us">CloseDesk</th><th scope="col">Answering service</th><th scope="col">Voicemail or contact form</th></tr></thead>
-              <tbody>
-                <tr><th scope="row">Who answers</th><td className="us">AI, in seconds</td><td className="them">A person, after a hold</td><td className="them">Nobody</td></tr>
-                <tr><th scope="row">Covers</th><td className="us">Phone, chat and messaging</td><td className="them">Phone only</td><td className="them">One channel</td></tr>
-                <tr><th scope="row">Qualifies the job</th><td className="us">Issue, urgency, location</td><td className="them">Reads a generic script</td><td className="them">No</td></tr>
-                <tr><th scope="row">An hour later</th><td className="us">Booked, or tech already rolling</td><td className="them">A message to call back</td><td className="them">A customer who hired someone else</td></tr>
-                <tr><th scope="row">Your setup work</th><td className="us">One call. We build it.</td><td className="them">You write the scripts</td><td className="them">None</td></tr>
-              </tbody>
-            </table>
-          </div>
+          <CompareTable caption="CloseDesk compared with an answering service and with voicemail or a contact form" />
+          <p className="small">
+            <Link href="/closedesk-vs-answering-service">Full comparison: CloseDesk vs. an answering service</Link>
+          </p>
           <div className="col" style={{ marginTop: 28 }}>
             <h3>Who we turn away</h3>
             <ul className="notfor">
