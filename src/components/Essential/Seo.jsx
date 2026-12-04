@@ -1,5 +1,6 @@
 import Head from "next/head";
 import { useRouter } from "next/router";
+import { BRAND } from "@/config/brand";
 
 // Public origin of the marketing site. Set NEXT_PUBLIC_SITE_URL per environment
 // (e.g. a staging domain); production falls back to aicyro.pro.
@@ -29,15 +30,63 @@ function canonicalPath(asPath) {
 }
 
 // Site-wide entities, linked by @id so every page's graph points at the same organization.
+// The company is Aicyro Solutions (https://aicyro.com); this site is its CloseDesk product.
+// Its @id lives on the company domain, so when aicyro.com publishes the same @id the two
+// sites describe ONE organization instead of two similar ones.
+export const ORG_ID = `${BRAND.companySite}/#organization`;
+
 const ORGANIZATION = {
   "@type": "Organization",
-  "@id": `${SITE_URL}/#organization`,
-  name: "Aicyro",
-  url: `${SITE_URL}/`,
+  "@id": ORG_ID,
+  name: BRAND.legalName,
+  alternateName: BRAND.company,
+  url: `${BRAND.companySite}/`,
   logo: { "@type": "ImageObject", url: `${SITE_URL}/icon-512.png`, width: 512, height: 512 },
+  disambiguatingDescription:
+    "Aicyro Solutions of Islamabad, Pakistan (aicyro.com), maker of CloseDesk. Not Aicyros, the European cybersecurity project at aicyros.eu.",
   description:
-    "Aicyro is the product team behind CloseDesk, an AI booking desk for US home-service companies, and its Pulse dashboard.",
+    "Aicyro Solutions is a software and AI company in Islamabad, Pakistan. It makes CloseDesk, an AI booking desk for US home-service companies, and its Pulse dashboard.",
+  // Same address facts the company publishes on aicyro.com
+  address: { "@type": "PostalAddress", addressLocality: "Islamabad", addressRegion: BRAND.companyRegion, addressCountry: "PK" },
+  knowsAbout: [
+    "AI answering service",
+    "AI receptionist",
+    "After-hours call answering",
+    "Lead capture for home-service businesses",
+    "Custom AI software",
+  ],
+  ...(BRAND.sameAs.length ? { sameAs: BRAND.sameAs } : {}),
+  ...(BRAND.founder ? { founder: { "@id": `${SITE_URL}/#founder` } } : {}),
+  ...(BRAND.contactEmail
+    ? { contactPoint: { "@type": "ContactPoint", contactType: "sales", email: BRAND.contactEmail, areaServed: "US", availableLanguage: "en" } }
+    : {}),
 };
+
+// The person who built CloseDesk (BRAND.creator)
+const CREATOR_ID = `${SITE_URL}/#creator`;
+const CREATOR = BRAND.creator
+  ? {
+      "@type": "Person",
+      "@id": CREATOR_ID,
+      name: BRAND.creator.name,
+      jobTitle: BRAND.creator.jobTitle,
+      url: BRAND.creator.linkedin,
+      sameAs: [BRAND.creator.linkedin],
+      worksFor: { "@id": ORG_ID },
+      knowsAbout: ["Full-stack web development", "AI engineering", "Conversational AI", "Voice agents"],
+    }
+  : null;
+
+const FOUNDER = BRAND.founder
+  ? {
+      "@type": "Person",
+      "@id": `${SITE_URL}/#founder`,
+      name: BRAND.founder.name,
+      jobTitle: BRAND.founder.jobTitle,
+      worksFor: { "@id": ORG_ID },
+      ...(BRAND.founder.linkedin ? { sameAs: [BRAND.founder.linkedin] } : {}),
+    }
+  : null;
 
 const WEBSITE = {
   "@type": "WebSite",
@@ -45,14 +94,16 @@ const WEBSITE = {
   url: `${SITE_URL}/`,
   name: SITE_NAME,
   inLanguage: "en-US",
-  publisher: { "@id": `${SITE_URL}/#organization` },
+  publisher: { "@id": ORG_ID },
 };
 
 const SOFTWARE = {
   "@type": "SoftwareApplication",
   "@id": `${SITE_URL}/#closedesk`,
-  name: "CloseDesk",
+  name: BRAND.product,
+  alternateName: BRAND.siteName,
   applicationCategory: "BusinessApplication",
+  applicationSubCategory: "AI answering and booking service",
   operatingSystem: "Web",
   url: `${SITE_URL}/`,
   description:
@@ -63,15 +114,39 @@ const SOFTWARE = {
     "Books the job or pages the on-call technician",
     "Pulse dashboard with every conversation and lead",
     "Done-for-you setup and 60 days of hands-on tuning",
+    "No per-lead fees",
   ],
-  provider: { "@id": `${SITE_URL}/#organization` },
+  audience: { "@type": "BusinessAudience", audienceType: BRAND.audience },
+  provider: { "@id": ORG_ID },
+  publisher: { "@id": ORG_ID },
+  ...(CREATOR ? { creator: { "@id": CREATOR_ID } } : {}),
 };
+
+// The done-for-you service around the software (what a buyer actually purchases).
+const SERVICE = {
+  "@type": "Service",
+  "@id": `${SITE_URL}/#service`,
+  name: "CloseDesk done-for-you AI booking desk",
+  serviceType: "AI answering service for home-service businesses",
+  description:
+    "Aicyro audits how leads reach a home-service company, sets up CloseDesk on its phone line, website chat and messaging, connects the calendar and field-service software, and tunes it for 60 days.",
+  provider: { "@id": ORG_ID },
+  areaServed: { "@type": "Country", name: "United States" },
+  audience: { "@type": "BusinessAudience", audienceType: BRAND.audience },
+  availableChannel: { "@type": "ServiceChannel", serviceUrl: `${SITE_URL}/free-website-audit`, name: "Free lead audit" },
+  isRelatedTo: { "@id": `${SITE_URL}/#closedesk` },
+};
+
+// Pages that are about the product and so carry the SoftwareApplication + Service nodes
+const PRODUCT_PATHS = new Set(["/", "/closedesk-vs-answering-service", "/ai-answering-service-for-plumbers"]);
 
 /**
  * Per-page SEO head.
  * - canonical defaults to the current route (pass `path` to override)
  * - `schema` adds page-specific JSON-LD nodes (FAQPage, WebPage, ...)
  * - `noindex` for pages that must stay out of search results
+ * - `breadcrumb` [{ name, path }] adds a BreadcrumbList (Home is prepended)
+ * - `dateModified` (YYYY-MM-DD) tells engines how fresh the page is
  */
 export default function Seo({
   title = DEFAULT_TITLE,
@@ -83,6 +158,11 @@ export default function Seo({
   type = "website",
   noindex = false,
   schema = [],
+  breadcrumb,
+  dateModified,
+  pageType = "WebPage",
+  about, // pass null on pages that are not about the product (e.g. legal pages)
+  product, // emit the SoftwareApplication + Service nodes (default: only on pages about the product)
 }) {
   const router = useRouter();
   const pagePath = path ?? canonicalPath(router?.asPath);
@@ -91,20 +171,37 @@ export default function Seo({
   const socialDescription = ogDescription || (title === DEFAULT_TITLE ? DEFAULT_OG_DESCRIPTION : description);
 
   const webPage = {
-    "@type": "WebPage",
+    "@type": pageType,
     "@id": `${pageUrl}#webpage`,
     url: pageUrl,
     name: title,
     description,
     inLanguage: "en-US",
     isPartOf: { "@id": `${SITE_URL}/#website` },
-    about: { "@id": `${SITE_URL}/#closedesk` },
-    primaryImageOfPage: { "@type": "ImageObject", url: imageUrl },
+    ...(about === null ? {} : { about: { "@id": about || `${SITE_URL}/#closedesk` } }),
+    primaryImageOfPage: { "@type": "ImageObject", url: imageUrl, width: OG_IMAGE_WIDTH, height: OG_IMAGE_HEIGHT },
+    ...(dateModified ? { dateModified } : {}),
   };
 
+  const crumbs =
+    breadcrumb && breadcrumb.length
+      ? {
+          "@type": "BreadcrumbList",
+          "@id": `${pageUrl}#breadcrumb`,
+          itemListElement: [{ name: "Home", path: "/" }, ...breadcrumb].map((c, i) => ({
+            "@type": "ListItem",
+            position: i + 1,
+            name: c.name,
+            item: absoluteUrl(c.path),
+          })),
+        }
+      : null;
+  if (crumbs) webPage.breadcrumb = { "@id": crumbs["@id"] };
+
+  const showProduct = product ?? PRODUCT_PATHS.has(pagePath);
   const graph = noindex
     ? null
-    : { "@context": "https://schema.org", "@graph": [ORGANIZATION, WEBSITE, SOFTWARE, webPage, ...schema] };
+    : { "@context": "https://schema.org", "@graph": [ORGANIZATION, WEBSITE, ...(showProduct ? [SOFTWARE, SERVICE] : []),...(CREATOR ? [CREATOR] : []), ...(FOUNDER ? [FOUNDER] : []), webPage, ...(crumbs ? [crumbs] : []), ...schema] };
 
   return (
     <Head>

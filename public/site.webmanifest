@@ -1,7 +1,7 @@
 {
   "name": "CloseDesk by Aicyro",
   "short_name": "CloseDesk",
-  "description": "24/7 AI booking desk and CRM for field service businesses.",
+  "description": "CloseDesk is an AI booking desk for US home-service companies. It answers calls, chat and messages and books the job.",
   "start_url": "/",
   "display": "browser",
   "background_color": "#f4f4f5",
