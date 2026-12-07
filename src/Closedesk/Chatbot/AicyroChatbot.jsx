@@ -261,6 +261,13 @@ export default function AicyroChatbot({ tenantId: propTenantId, siteMode = false
   const activeResponseRef = useRef(false);
   const [isListening, setIsListening] = useState(false);
   const [isMuted, setIsMuted] = useState(true);
+  // The call's audio element is created several seconds into connecting (mic
+  // prompt, token fetch, SDP exchange) and voiceCallRef is not populated until
+  // the very end of that. Mute changes made in that window used to be dropped,
+  // and the element kept whatever value the click handler's closure captured, so
+  // a muted bot came back audible. These two let that window honour the UI.
+  const isMutedRef = useRef(true);
+  const voiceAudioElRef = useRef(null);
 
   // 🔥 Vision / WebRTC Camera States
   const [showImagePicker, setShowImagePicker] = useState(false);
@@ -279,7 +286,8 @@ export default function AicyroChatbot({ tenantId: propTenantId, siteMode = false
   const turnMetricsRef = useRef(null);
 
   useEffect(() => {
-    if (voiceCallRef.current && voiceCallRef.current.audioEl) voiceCallRef.current.audioEl.muted = isMuted;
+    isMutedRef.current = isMuted;
+    if (voiceAudioElRef.current) voiceAudioElRef.current.muted = isMuted;
     if (isMuted) stopSpeech();
   }, [isMuted]);
 
@@ -549,9 +557,12 @@ export default function AicyroChatbot({ tenantId: propTenantId, siteMode = false
 
       const pc = new RTCPeerConnection({ iceServers: [{ urls: "stun:stun.l.google.com:19302" }] });
       const audioEl = new Audio();
-      audioEl.autoplay = true; audioEl.muted = isMuted;
+      audioEl.autoplay = true; audioEl.muted = isMutedRef.current;
+      voiceAudioElRef.current = audioEl;
       pc.ontrack = (e) => {
         audioEl.srcObject = e.streams[0];
+        // Read at the moment audio becomes audible, not when the call was started.
+        audioEl.muted = isMutedRef.current;
         audioEl.play().catch((err) => { setIsMuted(true); callLogger.warn("audio", "playback_blocked", { error: err }); });
       };
       localStream.getTracks().forEach((track) => pc.addTrack(track, localStream));
@@ -702,7 +713,9 @@ export default function AicyroChatbot({ tenantId: propTenantId, siteMode = false
       const answer = { type: "answer", sdp: await sdpResponse.text() };
       await pc.setRemoteDescription(answer);
       voiceCallRef.current = { pc, stream: localStream, audioEl, dc: dataChannel };
+      audioEl.muted = isMutedRef.current;
     } catch (error) {
+      voiceAudioElRef.current = null;
       setVoiceState("ERROR"); activeResponseRef.current = false;
       if (localStream) localStream.getTracks().forEach((track) => track.stop());
     }
@@ -717,6 +730,7 @@ export default function AicyroChatbot({ tenantId: propTenantId, siteMode = false
         if (audioEl) { audioEl.pause(); audioEl.srcObject = null; }
         voiceCallRef.current = null;
       }
+      voiceAudioElRef.current = null;
       setVoiceState("IDLE"); activeResponseRef.current = false;
       voiceLogger.info("voice_lifecycle", "voice_session_ended", { context: { session_id: firebaseDbId }});
       logToFirebase("Call Ended", "Voice connection disconnected.", leadDataRef.current);
