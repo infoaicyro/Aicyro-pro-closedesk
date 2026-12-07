@@ -167,44 +167,29 @@ async function handler(req, res, apiLogger) {
         ? Number(location.lng)
         : null;
 
-    // Effective display coordinates (exact GPS if available, else IP fallback when accepted)
-    const displayLat =
-      exactLat != null
-        ? exactLat
-        : location && location.lat != null && !isNaN(Number(location.lat))
-        ? Number(location.lat)
-        : consentStatus === "accepted" && ipLat != null
-        ? ipLat
-        : null;
+    // Display coordinates come from GPS or nowhere. The IP estimate used to be
+    // promoted here when GPS was absent, which stored a position the visitor
+    // never gave and pinned it on the map as though they had. The IP reading is
+    // still recorded under ipLocation, labelled for what it is.
+    const displayLat = exactLat;
+    const displayLng = exactLng;
 
-    const displayLng =
-      exactLng != null
-        ? exactLng
-        : location && location.lng != null && !isNaN(Number(location.lng))
-        ? Number(location.lng)
-        : consentStatus === "accepted" && ipLng != null
-        ? ipLng
-        : null;
-
+    // Three states only: allowed (real GPS), no_gps (accepted, no coordinates),
+    // rejected (declined). Anything the client sends that is not one of these is
+    // narrowed to one, so a stale or hand-crafted payload cannot invent a fourth.
     const locationStatus =
-      exactLat != null
+      exactLat != null && exactLng != null
         ? "allowed"
-        : location && location.status === "allowed"
-        ? "allowed"
-        : consentStatus === "accepted" && displayLat != null
-        ? "allowed"
-        : location && location.status
-        ? location.status
+        : consentStatus === "accepted"
+        ? "no_gps"
         : "rejected";
 
     const locationSource =
-      exactLat != null
-        ? (location && location.source) || "gps_exact"
-        : location && location.source
-        ? location.source
-        : displayLat != null && displayLat === ipLat
-        ? "ip_fallback"
-        : "unknown";
+      locationStatus === "allowed"
+        ? "gps_exact"
+        : locationStatus === "no_gps"
+        ? "no_gps"
+        : "rejected";
 
     const userAgent = String(rawUserAgent || req.headers["user-agent"] || "unknown").substring(0, 255);
     // Every record lands in the global partition (read by the /lg dashboard), so the
@@ -241,7 +226,10 @@ async function handler(req, res, apiLogger) {
         exactLat: exactLat,
         exactLng: exactLng,
         accuracy:
-          location && location.accuracy != null && !isNaN(Number(location.accuracy))
+          locationStatus === "allowed" &&
+          location &&
+          location.accuracy != null &&
+          !isNaN(Number(location.accuracy))
             ? Number(location.accuracy)
             : null,
         source: locationSource,

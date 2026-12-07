@@ -3,9 +3,11 @@
 // cookie notice. Loaded on demand by CookieConsentBanner, so Firebase is not part
 // of the first page load.
 //
-// Handoff doc, section 2: do not request browser location on load. The browser
-// Geolocation API is no longer used here at all; with consent, the location comes
-// from the visitor's IP address (city level), as before for the fallback path.
+// Handoff doc, section 2: do not request browser location on load. Location still
+// comes from the visitor's IP address (city level) by default, and the Geolocation
+// API is never touched unless an operator turns on "Location access request" in
+// Pulse (Settings -> Cookie Settings). That option is off by default, so the
+// documented behaviour is what an unconfigured site does.
 import { ref, set } from "firebase/database";
 import { db } from "./firebase";
 import { setStrictCookie, getOrCreateAnonId, ANON_ID_COOKIE } from "./cookiePersonalization";
@@ -98,7 +100,14 @@ async function getIpAndLocation(txLogger = baseLogger) {
   return { ip: "unknown", city: "Unknown", region: "Unknown", country: "Unknown", lat: null, lng: null };
 }
 
-export async function recordConsentVisit(consentStatus) {
+/**
+ * @param {string} consentStatus "accepted" or "rejected".
+ * @param {{precisePromise?: Promise<{lat:number,lng:number,accuracy:number}|null>|null}} options
+ *   precisePromise is started by the caller inside the visitor's own click, so
+ *   the geolocation prompt keeps its user activation. This function must not
+ *   start it: by the time it runs the activation is long gone.
+ */
+export async function recordConsentVisit(consentStatus, options = {}) {
   const txId = generateCorrelationId();
   const txLogger = baseLogger.child({ correlation: { correlation_id: txId } });
 
@@ -109,7 +118,17 @@ export async function recordConsentVisit(consentStatus) {
 
   const ipData = await getIpAndLocation(txLogger);
   const accepted = consentStatus === "accepted";
-  const hasIp = ipData.lat != null && !isNaN(Number(ipData.lat));
+
+  // Only honour coordinates when the visitor accepted. Recording a location for
+  // someone who just rejected cookies would be indefensible, whatever the
+  // browser handed back.
+  let precise = null;
+  if (accepted && options.precisePromise) {
+    precise = await options.precisePromise.catch(() => null);
+    if (!precise) {
+      txLogger.info("consent", "precise_location_unavailable");
+    }
+  }
 
   const activeTenant =
     typeof window !== "undefined" ? localStorage.getItem("currentTenant") || "default" : "default";
@@ -125,14 +144,24 @@ export async function recordConsentVisit(consentStatus) {
     timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC",
     updatedAt: new Date().toISOString(),
     rawUserAgent: typeof window !== "undefined" ? navigator.userAgent : "unknown",
+    // Three honest states, and no fourth one that guesses.
+    //   gps_exact : the visitor granted GPS and these are their real coordinates.
+    //   no_gps    : they accepted cookies but gave no GPS. No coordinates at all.
+    //   rejected  : they declined cookies. No coordinates at all.
+    //
+    // The IP estimate is NOT promoted into `location` any more. It was being
+    // written as though it were the visitor's position, which put a marker on
+    // the map that nobody had consented to and that was often a datacentre or a
+    // carrier exchange hundreds of miles away. The IP reading is still kept
+    // verbatim in `ipLocation` below, where it is plainly labelled as such.
     location: {
-      status: accepted && hasIp ? "allowed" : "rejected",
-      lat: accepted && hasIp ? Number(ipData.lat) : null,
-      lng: accepted && hasIp ? Number(ipData.lng) : null,
-      exactLat: null,
-      exactLng: null,
-      accuracy: null,
-      source: accepted && hasIp ? "ip_fallback" : "rejected",
+      status: !accepted ? "rejected" : precise ? "allowed" : "no_gps",
+      lat: precise ? precise.lat : null,
+      lng: precise ? precise.lng : null,
+      exactLat: precise ? precise.lat : null,
+      exactLng: precise ? precise.lng : null,
+      accuracy: precise ? precise.accuracy : null,
+      source: !accepted ? "rejected" : precise ? "gps_exact" : "no_gps",
     },
     tenant_id: activeTenant,
   };

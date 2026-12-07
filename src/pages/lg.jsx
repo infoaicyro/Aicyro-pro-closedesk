@@ -34,6 +34,7 @@ import BusinessProfile from "../Closedesk/Dashboard/Settings/BusinessProfile";
 import ChatbotSettings from "../Closedesk/Dashboard/Settings/Chatbotsetting";
 import NotificationSettings from "../Closedesk/Dashboard/Settings/notification-settings";
 import Apearance from "../Closedesk/Dashboard/Settings/apearance";
+import CookieSettings from "../Closedesk/Dashboard/Settings/CookieSetting";
 
 import LiveNotifications from "../Closedesk/Dashboard/LiveNotifications";
 import CookieDataDisplay from "../Closedesk/Dashboard/CookieDataDisplay";
@@ -231,6 +232,7 @@ export default function LeadsDashboard() {
         "business_profile",
         "chatbot_settings",
         "notification_settings",
+        "cookie_settings",
         "apearance",
       ].includes(view)
     ) {
@@ -314,6 +316,7 @@ export default function LeadsDashboard() {
       reports: "Reports",
       business_profile: "Business Profile",
       chatbot_settings: "Chatbot Settings",
+      cookie_settings: "Cookie Settings",
       apearance: "Appearance Settings",
       notification_settings: "Notification Settings",
       password_change: "Account Security",
@@ -335,6 +338,7 @@ export default function LeadsDashboard() {
     { view: "business_profile", label: "Business Profile" },
     { view: "chatbot_settings", label: "Chatbot Configuration" },
     { view: "notification_settings", label: "Notification Settings" },
+    { view: "cookie_settings", label: "Cookie Settings" },
     { view: "apearance", label: "Appearance Themes" },
   ];
 
@@ -449,6 +453,7 @@ export default function LeadsDashboard() {
             {currentView === "apearance" && <Apearance />}
             {currentView === "chatbot_settings" && <ChatbotSettings />}
             {currentView === "notification_settings" && <NotificationSettings />}
+            {currentView === "cookie_settings" && <CookieSettings />}
             {currentView === "password_change" && (
               <PasswordChange onNavigate={handleNavClick} />
             )}

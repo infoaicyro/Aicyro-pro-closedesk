@@ -18,7 +18,7 @@ Status: **Done**, **Fallback** (built, content not supplied yet, the doc's "if m
 
 | Problem | Fix | Where |
 |---|---|---|
-| Cookie and location gate | Small bar at the bottom, no blur, no scroll lock, no waiting state, no browser location request | `src/components/Essential/CookieConsentBanner.jsx`, `src/lib/consentTracking.js` |
+| Cookie and location gate | Small bar at the bottom, no blur, no scroll lock, no waiting state, no browser location request. **These are now the defaults rather than fixed behaviour**: Pulse (Settings -> Cookie Settings) can move and resize the notice, turn it off, edit its text, and opt into blur, scroll lock or a precise-location prompt. Every blocking option ships off, so an unconfigured site behaves exactly as this row originally described. | `src/components/Essential/CookieConsentBanner.jsx`, `src/lib/consentTracking.js`, `src/lib/cookieSettings.js`, `src/Closedesk/Dashboard/Settings/CookieSetting.jsx` |
 | Lead-check popup | Removed (no auto-opening teaser on the site) | `AicyroChatbot.jsx` `siteMode` |
 | "Need Help?" pill | Small icon, loads the chatbot only when pressed, steps aside when a control is under it | `src/components/Site/ChatLauncher.jsx` |
 | Placeholder testimonial | Proof section renders only with real content | `HomePage.jsx` |

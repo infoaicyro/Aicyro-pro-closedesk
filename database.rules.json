@@ -28,6 +28,10 @@
         ".read": true,
         ".write": "auth != null && auth.token.role === 'superadmin'"
       },
+      "cookie_config": {
+        ".read": true,
+        ".write": "auth != null && auth.token.role === 'superadmin'"
+      },
       "business_profile": {
         ".read": true,
         ".write": "auth != null && auth.token.role === 'superadmin'"

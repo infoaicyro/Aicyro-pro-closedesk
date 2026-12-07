@@ -74,8 +74,12 @@ const LocationRenderer = ({ location }) => {
     };
   }, [location?.status, lat, lng]);
 
-  if (location?.status === "rejected") return <span>Permission Denied</span>;
+  if (location?.status === "rejected") return <span>Rejected</span>;
   if (location?.status === "unsupported") return <span>Unsupported</span>;
+  // Accepted cookies but gave no GPS. Shown as its own state rather than lumped
+  // in with "Not Captured", because nothing went wrong here and there are
+  // deliberately no coordinates to show.
+  if (location?.status === "no_gps") return <span>No GPS</span>;
   if (location?.status !== "allowed" || isNaN(lat) || isNaN(lng)) return <span>Not Captured</span>;
 
   const isExactGps = location?.source === "gps_exact" || location?.exactLat != null;

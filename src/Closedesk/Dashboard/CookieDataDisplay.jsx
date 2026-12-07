@@ -124,6 +124,7 @@ export default function CookieDataDisplay() {
     displayCookies = displayCookies.filter((c) => {
       if (filters.location === "Captured") return c.location?.status === "allowed" && c.location?.lat;
       if (filters.location === "Denied") return c.location?.status === "rejected";
+      if (filters.location === "NoGps") return c.location?.status === "no_gps";
       if (filters.location === "Unsupported") return !c.location || c.location?.status === "unsupported";
       return true;
     });
@@ -440,7 +441,7 @@ export default function CookieDataDisplay() {
               <select aria-label="Device" value={filters.device} onChange={(e) => handleFilterChange("device", e.target.value)} className="cd-select w-auto min-w-[9rem] flex-1 sm:flex-none"><option value="All">All Devices</option>{uniqueDevices.map((d) => (<option key={d} value={d}>{d}</option>))}</select>
               <select aria-label="Region" value={filters.region} onChange={(e) => handleFilterChange("region", e.target.value)} className="cd-select w-auto min-w-[9rem] flex-1 sm:flex-none"><option value="All">All Regions</option>{uniqueRegions.map((r) => (<option key={r} value={r}>{r}</option>))}</select>
               <select aria-label="Language" value={filters.language} onChange={(e) => handleFilterChange("language", e.target.value)} className="cd-select w-auto min-w-[9rem] flex-1 sm:flex-none"><option value="All">All Languages</option>{uniqueLanguages.map((l) => (<option key={l} value={l}>{l}</option>))}</select>
-              <select aria-label="Location" value={filters.location} onChange={(e) => handleFilterChange("location", e.target.value)} className="cd-select w-auto min-w-[9rem] flex-1 sm:flex-none"><option value="All">All Locations</option><option value="Captured">Captured</option><option value="Denied">Permission Denied</option><option value="Unsupported">Unsupported</option></select>
+              <select aria-label="Location" value={filters.location} onChange={(e) => handleFilterChange("location", e.target.value)} className="cd-select w-auto min-w-[9rem] flex-1 sm:flex-none"><option value="All">All Locations</option><option value="Captured">Captured</option><option value="Denied">Rejected</option><option value="NoGps">No GPS</option><option value="Unsupported">Unsupported</option></select>
 
               {hasActiveFilters && (<button type="button" onClick={clearFilters} className="cd-btn cd-btn--ghost cd-btn--sm ml-auto shrink-0">Clear Filters</button>)}
             </div>
