@@ -1294,3 +1294,108 @@
     animation-duration: 1.6s;
   }
 }
+
+/* ---------------- Cookie Settings: drag-to-place stage ----------------
+   The stage is a miniature of the public page. The notice inside it is dragged
+   onto one of nine anchors; the cells light up to show where it will land. */
+.cd-cookie-stage {
+  position: relative;
+  width: 100%;
+  /* Capped so the panel stays short enough that the two behaviour panels below
+     it are visible on the same screen. Full-bleed 16:9 made it ~560px tall on a
+     wide dashboard and pushed everything else below the fold. */
+  max-width: 360px;
+  aspect-ratio: 16 / 9;
+  padding: var(--space-2xs);
+  border: var(--rule-hair) dashed var(--color-rule);
+  border-radius: var(--radius-panel);
+  background: var(--color-paper-2);
+  overflow: hidden;
+  touch-action: none;
+}
+.cd-cookie-stage:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+.cd-cookie-stage__grid {
+  position: absolute;
+  inset: var(--space-2xs);
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  grid-template-rows: repeat(3, 1fr);
+  gap: 4px;
+  pointer-events: none;
+}
+.cd-cookie-stage__cell {
+  border: var(--rule-hair) dashed var(--color-rule);
+  border-radius: var(--radius-control);
+  opacity: 0.45;
+  transition: background var(--dur-micro) var(--ease-out),
+    opacity var(--dur-micro) var(--ease-out);
+}
+.cd-cookie-stage__cell.is-active {
+  background: var(--color-accent-wash);
+  border-color: var(--color-accent);
+  opacity: 1;
+}
+
+.cd-cookie-ghost {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  border: var(--rule-hair) solid var(--color-rule);
+  border-radius: var(--radius-control);
+  background: var(--color-paper);
+  box-shadow: var(--shadow-lift);
+  cursor: grab;
+  user-select: none;
+  font: 10px/1.25 var(--font-body);
+  color: var(--color-ink);
+}
+.cd-cookie-ghost.is-dragging {
+  cursor: grabbing;
+  border-color: var(--color-accent);
+}
+.cd-cookie-ghost__text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 1;
+  -webkit-box-orient: vertical;
+}
+.cd-cookie-ghost__btns {
+  display: flex;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+.cd-cookie-ghost__btns span {
+  padding: 2px 6px;
+  border: var(--rule-hair) solid var(--color-rule);
+  border-radius: var(--radius-chip);
+  font-size: 9px;
+  white-space: nowrap;
+}
+.cd-cookie-ghost__btns span.is-primary {
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+  color: var(--color-accent-ink);
+}
+
+.cd-range {
+  width: 100%;
+  accent-color: var(--color-accent);
+  cursor: pointer;
+}
+.cd-range:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 4px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cd-cookie-stage__cell { transition: none; }
+}

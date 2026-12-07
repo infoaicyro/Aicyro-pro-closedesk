@@ -441,3 +441,32 @@ html.cd-chat-yield .cdw-launcher { opacity: 0; transform: translateY(8px); point
 /* Cheaper scrolling: skip rendering far-below-the-fold blocks until they are near the viewport.
    "auto" remembers the real size after the first render, so nothing jumps. */
 .cd #faq, .cd .final, .cd > footer { content-visibility: auto; contain-intrinsic-size: auto 560px; }
+
+/* ---------------- Cookie notice: operator-configured behaviour ----------------
+   Placement and size come from Pulse (Settings -> Cookie Settings) as inline
+   styles, so only the opt-in behaviours live here. Each is off unless the
+   operator turns it on, which keeps the documented default of a notice that
+   never blocks the page. */
+
+/* Position is set inline, so the stylesheet must not fight it. */
+.cd-consent.cd-consent--placed { left: auto; right: auto; top: auto; bottom: auto; }
+
+.cd-consent__backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 59;
+  background: rgba(11, 2, 25, 0.45);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+
+/* Applied to <html> while the notice is open and scroll lock is enabled. */
+html.cd-consent-locked,
+html.cd-consent-locked body {
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cd-consent__backdrop { backdrop-filter: none; -webkit-backdrop-filter: none; }
+}
