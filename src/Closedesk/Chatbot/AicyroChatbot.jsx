@@ -743,7 +743,16 @@ export default function AicyroChatbot({ tenantId: propTenantId, siteMode = false
     uiLogger.info("voice_lifecycle", transitionEvent, { context: { session_id: firebaseDbId }});
 
     stopSpeech();
-    if (agentMode === "text") { if (!botConfig.voiceChatAgent || !botConfig.voiceEnabled) return; setAgentMode("voice"); } 
+    if (agentMode === "text") {
+      if (!botConfig.voiceChatAgent || !botConfig.voiceEnabled) return;
+      // The bot starts muted for text chat, but someone who switches to a voice
+      // call wants to hear it. Unmute here, on the explicit switch only: the ref
+      // is set directly so the call audio sees it before the effect has run, and
+      // a mute made afterwards inside voice mode is still respected.
+      isMutedRef.current = false;
+      setIsMuted(false);
+      setAgentMode("voice");
+    } 
     else {
       if (voiceState !== "IDLE" && voiceState !== "ERROR") handleEndVoiceCall();
       setAgentMode("text");
