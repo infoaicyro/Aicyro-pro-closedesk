@@ -575,6 +575,22 @@ export default function AicyroChatbot({ tenantId: propTenantId, siteMode = false
           hasSentStartAlertRef.current = true;
           queueEmailAlert("New Voice Call Started", "A visitor has connected to the AI Voice Agent.", leadDataRef.current, "start");
         }
+
+        // The agent speaks first. Without this it sits silent until the visitor
+        // talks, which on a fresh call reads as "is it working?". The greeting is
+        // the same one the text chat opens with, so it stays editable from Chatbot
+        // Settings. "|" is the text chat's bubble delimiter and must not be spoken.
+        const spokenGreeting = String(botConfig.greetingMessage || "Hi! I'm Aicyro's AI Assistant. How can I help you today?")
+          .replace(/\|/g, " ")
+          .replace(/\s+/g, " ")
+          .trim();
+        dataChannel.send(JSON.stringify({
+          type: "response.create",
+          response: {
+            instructions: `Begin the call now. Say exactly this greeting, word for word, and nothing else: "${spokenGreeting}" Then stop and wait for the visitor to reply.`,
+          },
+        }));
+        callLogger.info("voice_lifecycle", "greeting_requested");
       };
 
       dataChannel.onclose = () => {
