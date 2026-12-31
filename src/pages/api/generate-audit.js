@@ -27,7 +27,7 @@ import { CHANNELS, COVERAGE, AFTER_HOURS, CHANNEL_FIXES, labelFor, worth, covera
 export const config = { api: { bodyParser: { sizeLimit: "16kb" } } };
 
 const RATE_OPTIONS = { maxAttempts: 5, windowMs: 60 * 60 * 1000, lockoutMs: 30 * 60 * 1000 };
-const AUDIT_MODEL = "gpt-4o-mini";
+const AUDIT_MODEL = process.env.OPENAI_LLM_MODEL || "gpt-4.1-mini";
 
 let openaiClient = null;
 function getOpenAI() {

@@ -4,6 +4,7 @@
 import React, { useState, useEffect } from "react";
 import { ref, get, set, update } from "firebase/database";
 import { db } from "../../../lib/firebase";
+import { DEFAULT_KOKORO_VOICE } from "../../../lib/kokoroVoices";
 import { Check, CircleCheck, Lock, Plus, TriangleAlert, X } from "lucide-react";
 
 // 🔥 TICKET 14
@@ -524,6 +525,7 @@ export default function ClientManagement() {
           bot_name: `${businessName.trim()} Specialist`,
           voiceEnabled: true,
           voice: "alloy",
+          botVoice: DEFAULT_KOKORO_VOICE,
           serviceCategory: industry,
         },
         appearance: {

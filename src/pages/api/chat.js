@@ -264,7 +264,7 @@ async function handler(req, res, apiLogger) {
     let validatedData = null; // ONLY DECLARED ONCE
 
     const aiContext = {
-      ai_model: botConfig.aiModel || "gpt-4o-mini",
+      ai_model: process.env.OPENAI_LLM_MODEL || "gpt-4.1-mini",
       prompt_version: sessionVersions.config_snapshot,
       conversation_state: existingProspect.state || (isFirstMessage ? "initial_greeting" : "in_progress"),
       detected_intent: existingProspect.intent_object ? existingProspect.intent_object[0] : "general_chat",

@@ -20,7 +20,6 @@
     "node": ">=20"
   },
   "dependencies": {
-    "@aws-sdk/client-polly": "^3.1095.0",
     "@vis.gl/react-google-maps": "^1.10.1",
     "firebase": "^12.13.0",
     "framer-motion": "^12.42.2",
