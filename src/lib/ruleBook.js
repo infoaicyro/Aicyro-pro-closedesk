@@ -2,6 +2,41 @@
 import { db } from "./firebase";
 import { ref, get } from "firebase/database";
 import { getSiteSettingsCached } from "../config/siteSettings";
+import { DEFAULT_KOKORO_VOICE, normalizeKokoroVoice } from "./kokoroVoices";
+
+// Chatbot config is read on every chat and voice turn and changes rarely, yet a
+// Firebase read costs 0.3 to 1.7 s of dead air before the model even starts. Turns
+// in a real conversation are tens of seconds apart, so a plain TTL cache is almost
+// always cold. This one is stale-while-revalidate:
+//   - younger than CONFIG_FRESH_MS: served as is
+//   - younger than CONFIG_MAX_STALE_MS: served at once, refreshed in the background
+//   - older: fetched and waited for
+// An admin change (including the voiceEnabled kill switch) therefore reaches a live
+// conversation within roughly one turn after CONFIG_FRESH_MS, and never later than
+// CONFIG_MAX_STALE_MS.
+const CONFIG_FRESH_MS = 30000;
+const CONFIG_MAX_STALE_MS = 90000;
+const configCache = new Map();
+
+async function getConfigSnapshot(path) {
+  const hit = configCache.get(path);
+  const age = hit ? Date.now() - hit.at : Infinity;
+  if (hit && age < CONFIG_FRESH_MS) return hit.snap;
+
+  const refresh = () => get(ref(db, path)).then((snap) => {
+    configCache.set(path, { at: Date.now(), snap, refreshing: false });
+    return snap;
+  });
+
+  if (hit && age < CONFIG_MAX_STALE_MS) {
+    if (!hit.refreshing) {
+      hit.refreshing = true;
+      refresh().catch(() => { hit.refreshing = false; });
+    }
+    return hit.snap;
+  }
+  return refresh();
+}
 
 /**
  * ============================================================================
@@ -248,7 +283,7 @@ export async function getMasterRuleBook(
     escalationRule: "email_admin",
     bookingRule: "require_all",
     unavailableBehavior: "collect_lead",
-    aiModel: "gpt-4o-mini",
+    aiModel: "gpt-4.1-mini",
 
     // --- DYNAMIC RULES & BASE PROMPT DEFAULTS ---
     basePrompt:
@@ -274,8 +309,8 @@ export async function getMasterRuleBook(
     voice: "marin",
     // Realtime agent voice (OpenAI voice names).
     voiceAgentVoice: "marin",
-    // Read-aloud voice (Amazon Polly). Mapped to a real Polly voice in /api/tts.
-    botVoice: "ash",
+    // Local Kokoro TTS voicepack id (default: custom trained "sadaqat" voice).
+    botVoice: DEFAULT_KOKORO_VOICE,
 
     temperature: 0.4,
     strictValidation: false,
@@ -304,7 +339,7 @@ export async function getMasterRuleBook(
     let snapshot = null;
     if (tenantId && tenantId !== "default") {
       try {
-        const tenantSnap = await get(ref(db, `tenants/${tenantId}/chatbot_config`));
+        const tenantSnap = await getConfigSnapshot(`tenants/${tenantId}/chatbot_config`);
         if (tenantSnap.exists()) {
           snapshot = tenantSnap;
           isAicyroDesk = false;
@@ -312,7 +347,7 @@ export async function getMasterRuleBook(
       } catch (_) {}
     }
     if (!snapshot) {
-      snapshot = await get(ref(db, "settings/chatbot_config"));
+      snapshot = await getConfigSnapshot("settings/chatbot_config");
     }
     if (snapshot.exists()) {
       const data = snapshot.val();
@@ -346,12 +381,9 @@ export async function getMasterRuleBook(
           data.additionalConversationalRules || botConfig.additionalConversationalRules,
         basePrompt: data.basePrompt || botConfig.basePrompt,
         tone: data.tone || botConfig.tone,
-        // Two different voices, deliberately.
-        // botVoice is an Amazon Polly voice used by read-aloud / TTS.
-        // voiceAgentVoice is the OpenAI voice the live realtime agent speaks with,
-        // set in Chatbot Settings. It wins here. The botVoice mapping stays as a
-        // fallback so configs saved before voiceAgentVoice existed keep working.
-        botVoice: data.botVoice || botConfig.botVoice,
+        // botVoice is the local Kokoro TTS voice id (default: "sadaqat").
+        // Legacy configs holding Fish Audio / Polly / Realtime voice ids normalize to "sadaqat".
+        botVoice: normalizeKokoroVoice(data.botVoice || botConfig.botVoice),
         voice: toRealtimeVoice(
           data.voiceAgentVoice || data.botVoice || data.voice || botConfig.voice,
         ),
@@ -713,6 +745,7 @@ Output strictly as a raw JSON object matching this schema. Every response MUST i
 - IGNORE FILLERS & NOISE: Ignore "yeah", "ok", or empty noise. Remain silent.
 - PROGRESSIVE CAPTURE & PRIVACY: If a user refuses to provide a piece of information, accept it gracefully. Use 'record_privacy_preference' to log it. Offer an alternative path in a short spoken response.
 - CONCISE TURNS: Default to 1-3 short sentences maximum per turn. Never monologue. Maximum ONE question per turn.
+- QUICK FIRST SENTENCE: Make your first sentence short (about 3 to 8 words) so it can be spoken right away, then continue. Do not open with a bare filler such as "Okay.", "Got it." or "Gotcha." on its own, because the caller already hears a short acknowledgment (such as "Gotcha!" or "Oh, I see.") before your reply.
 - CHUNK LONG EXPLANATIONS: Speak a short introductory part and explicitly ask whether the user wants to hear more.
 - STT CONFIRMATION PROTOCOL: You MUST explicitly verbally confirm Emails, Phone Numbers, Website URLs, and ZIP codes/Addresses before saving them.
 - NO PIPE DELIMITER IN VOICE: rule 13's "|" chunking is for text chat only. In voice, just speak in short natural sentences.

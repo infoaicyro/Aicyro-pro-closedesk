@@ -12,14 +12,12 @@ import { getOrCreateAnonId } from "../../lib/cookiePersonalization";
 
 import { createAiLogger, createVoiceLogger } from "../../lib/loggerPresets";
 import { generateCorrelationId, fetchWithTrace } from "../../lib/tracer";
+import { LocalVoiceCall } from "../../lib/voiceCall";
+import { DEFAULT_KOKORO_VOICE, normalizeKokoroVoice } from "../../lib/kokoroVoices";
 
 const uiLogger = createAiLogger("ChatbotWidget");
 const voiceLogger = createVoiceLogger("VoiceAgent");
 
-// Voice tools that only persist background context. The agent never needs their
-// result to continue speaking, so they are acknowledged optimistically and the
-// network write is allowed to settle after the turn has already moved on.
-const SILENT_VOICE_TOOLS = new Set(["update_prospect_context", "record_privacy_preference"]);
 
 const AVATAR_MAP = {
   ai_spark: "/avatars/ai-spark.svg", bot_classic: "/avatars/bot-classic.svg",
@@ -258,16 +256,10 @@ export default function AicyroChatbot({ tenantId: propTenantId, siteMode = false
   const hasSentUrgentCallbackAlertRef = useRef(false);
   const [voiceState, setVoiceState] = useState("IDLE");
   const voiceCallRef = useRef(null);
-  const activeResponseRef = useRef(false);
   const [isListening, setIsListening] = useState(false);
   const [isMuted, setIsMuted] = useState(true);
-  // The call's audio element is created several seconds into connecting (mic
-  // prompt, token fetch, SDP exchange) and voiceCallRef is not populated until
-  // the very end of that. Mute changes made in that window used to be dropped,
-  // and the element kept whatever value the click handler's closure captured, so
-  // a muted bot came back audible. These two let that window honour the UI.
+  // Read by the voice call at playback time, so a mute made at any point is honoured.
   const isMutedRef = useRef(true);
-  const voiceAudioElRef = useRef(null);
 
   // 🔥 Vision / WebRTC Camera States
   const [showImagePicker, setShowImagePicker] = useState(false);
@@ -283,11 +275,10 @@ export default function AicyroChatbot({ tenantId: propTenantId, siteMode = false
   const abortControllerRef = useRef(null);
   const baseInputRef = useRef("");
   const telemetryRef = useRef({ versions: null });
-  const turnMetricsRef = useRef(null);
 
   useEffect(() => {
     isMutedRef.current = isMuted;
-    if (voiceAudioElRef.current) voiceAudioElRef.current.muted = isMuted;
+    if (voiceCallRef.current) voiceCallRef.current.setMuted(isMuted);
     if (isMuted) stopSpeech();
   }, [isMuted]);
 
@@ -428,33 +419,15 @@ export default function AicyroChatbot({ tenantId: propTenantId, siteMode = false
   };
   // ---------------------------------------------
 
-  const resetTurnMetrics = () => {
-    turnMetricsRef.current = { turn_id: Date.now().toString(), speech_start: null, speech_stop: null, response_created: null, stt_completed: null, first_audio: null, response_done: null, interrupted: false, tools: [] };
-  };
-
-  const flushTurnTelemetry = () => {
-    if (!turnMetricsRef.current) return;
-    const m = turnMetricsRef.current;
-    if (m.response_created) {
-      const txId = generateCorrelationId();
-      const payload = {
-        session_id: firebaseDbId, action: "log_telemetry",
-        telemetry_data: {
-          turn_id: m.turn_id, recording_duration: m.speech_stop && m.speech_start ? m.speech_stop - m.speech_start : null,
-          stt_latency: m.stt_completed && m.speech_stop ? m.stt_completed - m.speech_stop : null, ai_latency: m.response_created && m.stt_completed ? m.response_created - m.stt_completed : null,
-          first_audio_latency: m.first_audio && m.response_created ? m.first_audio - m.response_created : null, total_turn_latency: m.response_done && m.speech_start ? m.response_done - m.speech_start : null,
-          interrupted: m.interrupted, tools: m.tools, versions: telemetryRef.current.versions,
-        }
-      };
-      fetchWithTrace("/api/sync-voice", { method: "POST", headers: { "Content-Type": "application/json", "x-tenant-id": tenantId }, body: JSON.stringify(payload) }, txId)
-        .catch((err) => voiceLogger.error("telemetry", "sync_failed", { error: err }));
-    }
-    turnMetricsRef.current = null;
+  const postTelemetry = (telemetry_data) => {
+    const txId = generateCorrelationId();
+    fetchWithTrace("/api/sync-voice", { method: "POST", headers: { "Content-Type": "application/json", "x-tenant-id": tenantId }, body: JSON.stringify({ session_id: firebaseDbIdRef.current, action: "log_telemetry", telemetry_data }) }, txId)
+      .catch((err) => voiceLogger.error("telemetry", "sync_failed", { error: err }));
   };
 
   const [botConfig, setBotConfig] = useState({
     botName: "Aicyro Front Desk", launcherText: "Need help?", greetingMessage: "Hi! I'm Aicyro's AI Assistant. How can I help you today?",
-    botAvatar: "ai_spark", customAvatarSvg: "", botVoice: "Joanna", voiceEnabled: true,
+    botAvatar: "ai_spark", customAvatarSvg: "", botVoice: DEFAULT_KOKORO_VOICE, voiceEnabled: true,
     voiceChatAgent: true, photoUploads: true,
     enableDirectBooking: true, calendarActive: true,
   });
@@ -467,12 +440,7 @@ export default function AicyroChatbot({ tenantId: propTenantId, siteMode = false
 
   useEffect(() => {
     return () => {
-      if (voiceCallRef.current) {
-        const { pc, stream, audioEl, dc } = voiceCallRef.current;
-        if (dc) dc.close(); if (pc) pc.close();
-        if (stream) stream.getTracks().forEach((track) => track.stop());
-        if (audioEl) { audioEl.pause(); audioEl.srcObject = null; }
-      }
+      if (voiceCallRef.current) { voiceCallRef.current.stop(); voiceCallRef.current = null; }
     };
   }, []);
 
@@ -509,249 +477,90 @@ export default function AicyroChatbot({ tenantId: propTenantId, siteMode = false
 
   const handleInputInteraction = () => { if (isListening && recognitionRef.current) { recognitionRef.current.stop(); setIsListening(false); } };
 
+  // Voice call: Local STT (faster-whisper) -> OpenAI (gpt-4.1-mini) -> Local Kokoro TTS (Sadaqat).
+  // The turn loop, voice activity detection and playback live in lib/voiceCall.js.
   const handleStartVoiceCall = async () => {
     if (!hasTrackedConvo) {
       trackConversationStarted("Voice session initiated", tenantId);
       setHasTrackedConvo(true);
     }
     if (!botConfig.voiceChatAgent || !botConfig.voiceEnabled) return;
+    if (voiceCallRef.current) return;
     const txId = generateCorrelationId();
     const callLogger = voiceLogger.child({ correlation: { correlation_id: txId } });
 
     callLogger.info("voice_lifecycle", "voice_session_requested", { context: { session_id: firebaseDbId }});
 
-    setVoiceState("REQUESTING_PERMISSION");
-    let localStream;
+    // The agent speaks first, using the same greeting the text chat opens with, so
+    // it stays editable from Chatbot Settings. "|" is the text chat's bubble
+    // delimiter and must not be spoken.
+    const spokenGreeting = String(botConfig.greetingMessage || "Hi! I'm Aicyro's AI Assistant. How can I help you today?")
+      .replace(/\|/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
 
-    // LATENCY: the session token round-trip does not depend on the microphone, so
-    // it is kicked off in parallel with the permission prompt instead of after it.
-    const tokenPromise = fetchWithTrace("/api/openai-token", { method: "POST", headers: { "Content-Type": "application/json", "x-tenant-id": tenantId }, body: JSON.stringify({ session_id: firebaseDbId }) }, txId)
-      .then(async (r) => ({ ok: r.ok, body: await r.json() }))
-      .catch((err) => ({ ok: false, body: { error: err?.message || "Token request failed" } }));
-
-    try {
-      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw new Error("UNSUPPORTED_BROWSER");
-      localStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
-      callLogger.info("voice_lifecycle", "mic_permission_granted");
-    } catch (error) {
-      tokenPromise.catch(() => {});
-      setVoiceState("PERMISSION_DENIED");
-      callLogger.error("voice_lifecycle", "mic_permission_denied", { error });
-      logVoiceError("MIC_PERMISSION", "Microphone access denied or failed", error.message || error.name);
-      return;
-    }
-
-    setVoiceState("PROCESSING");
-    try {
-      const tokenResult = await tokenPromise;
-      const tokenResponse = { ok: tokenResult.ok };
-      const data = tokenResult.body;
-
-      if (!tokenResponse.ok) {
-        logVoiceError("TOKEN_FETCH", "Failed to fetch OpenAI token", data.error);
-        throw new Error(data.error || "Failed to fetch session token.");
-      }
-
-      const EPHEMERAL_KEY = data.client_secret?.value || data.value;
-      if (data.versions) telemetryRef.current.versions = data.versions;
-
-      const pc = new RTCPeerConnection({ iceServers: [{ urls: "stun:stun.l.google.com:19302" }] });
-      const audioEl = new Audio();
-      audioEl.autoplay = true; audioEl.muted = isMutedRef.current;
-      voiceAudioElRef.current = audioEl;
-      pc.ontrack = (e) => {
-        audioEl.srcObject = e.streams[0];
-        // Read at the moment audio becomes audible, not when the call was started.
-        audioEl.muted = isMutedRef.current;
-        audioEl.play().catch((err) => { setIsMuted(true); callLogger.warn("audio", "playback_blocked", { error: err }); });
-      };
-      localStream.getTracks().forEach((track) => pc.addTrack(track, localStream));
-
-      const dataChannel = pc.createDataChannel("oai-events");
-      dataChannel.onopen = () => {
-        setVoiceState("LISTENING");
-        callLogger.info("voice_lifecycle", "voice_session_started", { context: { session_id: firebaseDbId }});
-        if (!hasSentStartAlertRef.current) {
-          hasSentStartAlertRef.current = true;
-          queueEmailAlert("New Voice Call Started", "A visitor has connected to the AI Voice Agent.", leadDataRef.current, "start");
-        }
-
-        // The agent speaks first. Without this it sits silent until the visitor
-        // talks, which on a fresh call reads as "is it working?". The greeting is
-        // the same one the text chat opens with, so it stays editable from Chatbot
-        // Settings. "|" is the text chat's bubble delimiter and must not be spoken.
-        const spokenGreeting = String(botConfig.greetingMessage || "Hi! I'm Aicyro's AI Assistant. How can I help you today?")
-          .replace(/\|/g, " ")
-          .replace(/\s+/g, " ")
-          .trim();
-        dataChannel.send(JSON.stringify({
-          type: "response.create",
-          response: {
-            instructions: `Begin the call now. Say exactly this greeting, word for word, and nothing else: "${spokenGreeting}" Then stop and wait for the visitor to reply.`,
-          },
-        }));
-        callLogger.info("voice_lifecycle", "greeting_requested");
-      };
-
-      dataChannel.onclose = () => {
-        setVoiceState((prev) => (prev === "ERROR" ? "ERROR" : "IDLE"));
-        activeResponseRef.current = false;
-        flushTurnTelemetry();
-      };
-
-      dataChannel.onmessage = (e) => {
-        try {
-          const event = JSON.parse(e.data);
-          
-          if (event.type === "response.created") {
-            setVoiceState("PROCESSING"); activeResponseRef.current = true;
-            callLogger.info("voice_lifecycle", "ai_processing_started");
-            if (turnMetricsRef.current) turnMetricsRef.current.response_created = Date.now();
-          } 
-          else if (event.type === "response.done" || event.type === "response.cancelled" || event.type === "response.failed") {
-            setVoiceState("LISTENING"); activeResponseRef.current = false;
-            if (event.type === "response.done") callLogger.info("voice_lifecycle", "audio_response_completed");
-            if (event.type === "response.cancelled") callLogger.warn("voice_lifecycle", "response_interrupted");
-            if (turnMetricsRef.current) {
-              turnMetricsRef.current.response_done = Date.now();
-              if (event.type === "response.cancelled") turnMetricsRef.current.interrupted = true;
-              flushTurnTelemetry();
-            }
-          } 
-          else if (event.type === "error") {
-            setVoiceState("ERROR"); activeResponseRef.current = false;
-            flushTurnTelemetry();
-            logVoiceError("REALTIME_API", "OpenAI Realtime API error", JSON.stringify(event.error));
+    const call = new LocalVoiceCall({
+      sessionId: firebaseDbIdRef.current,
+      tenantId,
+      greeting: spokenGreeting,
+      voiceId: botConfig.botVoice,
+      getMuted: () => isMutedRef.current,
+      // One memory for both modes: the call starts with everything already said in the
+      // text chat or an earlier call ("|" only splits text bubbles, so it is dropped).
+      history: messagesRef.current
+        .filter((m) => (m.role === "user" || m.role === "bot") && m.text)
+        .map((m) => ({ role: m.role === "bot" ? "assistant" : "user", content: String(m.text).replace(/\s*\|\s*/g, " ") })),
+      on: {
+        state: (next) => setVoiceState(next),
+        started: () => {
+          callLogger.info("voice_lifecycle", "voice_session_started", { context: { session_id: firebaseDbId }});
+          if (!hasSentStartAlertRef.current) {
+            hasSentStartAlertRef.current = true;
+            queueEmailAlert("New Voice Call Started", "A visitor has connected to the AI Voice Agent.", leadDataRef.current, "start");
           }
+        },
+        speechStarted: ({ bargeIn }) => {
+          if (bargeIn) callLogger.warn("voice_lifecycle", "barge_in", { context: { message: "User interrupted the AI" }});
+          else callLogger.info("voice_lifecycle", "speech_started");
+        },
+        speechStopped: () => callLogger.info("voice_lifecycle", "speech_stopped"),
+        userTranscript: (text) => {
+          callLogger.info("voice_lifecycle", "transcription_completed");
+          setMessages((prev) => [...prev, { role: "user", text, id: Date.now() + Math.random(), channel: "voice" }]);
+        },
+        botMessage: (text) => {
+          // "|" is the text chat's bubble splitter; in a voice reply it would show up as a literal mark.
+          const shown = String(text).replace(/\s*\|\s*/g, " ").trim();
+          setMessages((prev) => [...prev, { role: "bot", text: shown, id: Date.now() + Math.random(), instant: true, spoken: true, channel: "voice" }]);
+        },
+        tool: ({ name, args, status, duration_ms }) => {
+          const context = { tool_name: name, result_status: status };
+          if (status === "success") uiLogger.info("ai_tool", "tool_call_success", { context, metadata: { args }, duration_ms });
+          else uiLogger.error("ai_tool", "tool_call_failed", { context, metadata: { args } });
+        },
+        telemetry: (data) => postTelemetry(data),
+        versions: (versions) => { telemetryRef.current.versions = versions; },
+        playbackBlocked: (err) => { setIsMuted(true); callLogger.warn("audio", "playback_blocked", { error: err }); },
+        error: (stage, message, raw) => logVoiceError(stage, message, raw),
+      },
+    });
 
-          if (event.type === "input_audio_buffer.speech_started") {
-            setVoiceState((prev) => prev === "SPEAKING" ? "INTERRUPTED" : "LISTENING");
-            if (activeResponseRef.current) callLogger.warn("voice_lifecycle", "barge_in", { context: { message: "User interrupted the AI" }});
-            else callLogger.info("voice_lifecycle", "speech_started");
-            if (turnMetricsRef.current && activeResponseRef.current) { turnMetricsRef.current.interrupted = true; flushTurnTelemetry(); }
-            resetTurnMetrics(); turnMetricsRef.current.speech_start = Date.now();
-          } 
-          else if (event.type === "input_audio_buffer.speech_stopped") {
-            setVoiceState("PROCESSING"); callLogger.info("voice_lifecycle", "speech_stopped");
-            if (turnMetricsRef.current) turnMetricsRef.current.speech_stop = Date.now();
-          } 
-          else if (event.type === "response.audio.delta") {
-            setVoiceState("SPEAKING");
-            if (turnMetricsRef.current && !turnMetricsRef.current.first_audio) { turnMetricsRef.current.first_audio = Date.now(); callLogger.info("voice_lifecycle", "audio_response_started"); }
-          }
-
-          if (event.type === "conversation.item.input_audio_transcription.completed") {
-            callLogger.info("voice_lifecycle", "transcription_completed");
-            if (turnMetricsRef.current) turnMetricsRef.current.stt_completed = Date.now();
-            const cleanTranscript = event.transcript ? event.transcript.replace(/[^\w\s]/gi, "").trim() : "";
-            if (!cleanTranscript) {
-              if (event.item_id) dataChannel.send(JSON.stringify({ type: "conversation.item.delete", item_id: event.item_id }));
-              setVoiceState("LISTENING"); turnMetricsRef.current = null;
-              return;
-            }
-            if (event.transcript.trim()) setMessages((prev) => [...prev, { role: "user", text: event.transcript, id: Date.now() + Math.random(), channel: "voice" }]);
-          }
-
-          if (event.type === "response.function_call_arguments.done") {
-            const toolStart = Date.now();
-            const toolTxId = generateCorrelationId();
-            let parsedArgs;
-            try {
-              parsedArgs = JSON.parse(event.arguments);
-            } catch (parseError) {
-              uiLogger.error("ai_tool", "tool_call_failed", { error: parseError, context: { tool_name: event.name, tool_call_id: event.call_id, result_status: "invalid_parameters" }, metadata: { raw_args_snippet: String(event.arguments).substring(0, 50) + "..." } });
-              dataChannel.send(JSON.stringify({ type: "conversation.item.create", item: { type: "function_call_output", call_id: event.call_id, output: JSON.stringify({ error: "Invalid JSON Schema" }) } }));
-              dataChannel.send(JSON.stringify({ type: "response.create" }));
-              return;
-            }
-
-            uiLogger.info("ai_tool", "tool_call_started", { context: { tool_name: event.name, tool_call_id: event.call_id }, metadata: { args: parsedArgs } });
-
-            const sendToDc = (payload) => {
-              if (dataChannel.readyState === "open") dataChannel.send(JSON.stringify(payload));
-            };
-            const replyToModel = (output) => {
-              sendToDc({ type: "conversation.item.create", item: { type: "function_call_output", call_id: event.call_id, output: JSON.stringify(output) } });
-              sendToDc({ type: "response.create" });
-            };
-
-            // LATENCY: these tools only write background context. Their result never
-            // changes what the agent says next, so blocking the turn on a server
-            // round-trip adds a silent stall mid-conversation for nothing. Acknowledge
-            // the model instantly and let the write finish in the background.
-            const isSilentTool = SILENT_VOICE_TOOLS.has(event.name);
-            if (isSilentTool) replyToModel({ success: true });
-
-            const toolRequest = fetchWithTrace("/api/sync-voice", { method: "POST", headers: { "Content-Type": "application/json", "x-tenant-id": tenantId }, body: JSON.stringify({ session_id: firebaseDbId, tool_name: event.name, tool_args: parsedArgs }) }, toolTxId);
-
-            toolRequest
-              .then((res) => res.json())
-              .then((result) => {
-                const duration_ms = Date.now() - toolStart;
-                uiLogger.info("ai_tool", "tool_call_success", { context: { tool_name: event.name, tool_call_id: event.call_id, result_status: "success" }, duration_ms });
-                if (turnMetricsRef.current) turnMetricsRef.current.tools.push({ name: event.name, duration_ms });
-                if (!isSilentTool) replyToModel(result);
-              })
-              .catch((err) => {
-                const duration_ms = Date.now() - toolStart;
-                uiLogger.error("ai_tool", "tool_call_failed", { error: err, context: { tool_name: event.name, tool_call_id: event.call_id, result_status: "failed" }, duration_ms });
-                if (!isSilentTool) replyToModel({ success: false, error: "Backend error" });
-              });
-          }
-
-          if (event.type === "response.audio_transcript.delta" || event.type === "response.output_audio_transcript.delta") {
-            setMessages((prev) => {
-              const lastMsg = prev[prev.length - 1];
-              if (lastMsg && lastMsg.role === "bot" && lastMsg.isVoiceStream && lastMsg.itemId === event.item_id) {
-                const updated = [...prev]; updated[updated.length - 1] = { ...lastMsg, text: lastMsg.text + event.delta }; return updated;
-              } else {
-                return [...prev, { role: "bot", text: event.delta, id: Date.now() + Math.random(), itemId: event.item_id, instant: true, spoken: true, isVoiceStream: true }];
-              }
-            });
-          }
-        } catch (err) { callLogger.error("webrtc", "data_channel_parse_error", { error: err }); }
-      };
-
-      const offer = await pc.createOffer(); await pc.setLocalDescription(offer);
-
-      // The realtime session object carries no model, so for WebRTC the model is
-      // pinned here on the calls URL. Without it the connection falls back to
-      // whatever default the account resolves to, which is how the slow model
-      // ended up serving calls in the first place.
-      const callsUrl = data.model
-        ? `https://api.openai.com/v1/realtime/calls?model=${encodeURIComponent(data.model)}`
-        : "https://api.openai.com/v1/realtime/calls";
-
-      const sdpResponse = await fetch(callsUrl, { method: "POST", body: offer.sdp, headers: { Authorization: `Bearer ${EPHEMERAL_KEY}`, "Content-Type": "application/sdp" } });
-
-      if (!sdpResponse.ok) { logVoiceError("WEBRTC_NEGOTIATION", "Failed to negotiate WebRTC connection", await sdpResponse.text()); throw new Error("WebRTC negotiation failed"); }
-
-      const answer = { type: "answer", sdp: await sdpResponse.text() };
-      await pc.setRemoteDescription(answer);
-      voiceCallRef.current = { pc, stream: localStream, audioEl, dc: dataChannel };
-      audioEl.muted = isMutedRef.current;
-    } catch (error) {
-      voiceAudioElRef.current = null;
-      setVoiceState("ERROR"); activeResponseRef.current = false;
-      if (localStream) localStream.getTracks().forEach((track) => track.stop());
-    }
+    voiceCallRef.current = call;
+    const started = await call.start();
+    if (!started && voiceCallRef.current === call) voiceCallRef.current = null;
   };
 
   const handleEndVoiceCall = () => {
     try {
       if (voiceCallRef.current) {
-        const { pc, stream, audioEl, dc } = voiceCallRef.current;
-        if (dc) dc.close(); if (pc) pc.close();
-        if (stream) stream.getTracks().forEach((track) => track.stop());
-        if (audioEl) { audioEl.pause(); audioEl.srcObject = null; }
+        voiceCallRef.current.stop();
         voiceCallRef.current = null;
       }
-      voiceAudioElRef.current = null;
-      setVoiceState("IDLE"); activeResponseRef.current = false;
+      setVoiceState("IDLE");
       voiceLogger.info("voice_lifecycle", "voice_session_ended", { context: { session_id: firebaseDbId }});
       logToFirebase("Call Ended", "Voice connection disconnected.", leadDataRef.current);
       submitLead({ ...leadDataRef.current, last_interaction_at: new Date().toISOString() });
-    } catch (error) { voiceLogger.error("webrtc", "end_call_failed", { error }); setVoiceState("IDLE"); }
+    } catch (error) { voiceLogger.error("voice", "end_call_failed", { error }); setVoiceState("IDLE"); }
   };
 
   const handleToggleMode = async () => {
@@ -797,15 +606,15 @@ export default function AicyroChatbot({ tenantId: propTenantId, siteMode = false
     try {
       const txId = generateCorrelationId();
       const cleanText = text.replace(/[^\w\s,.!?]/gi, "");
-      const response = await fetchWithTrace("/api/tts", { method: "POST", headers: { "Content-Type": "application/json", "x-tenant-id": tenantId }, body: JSON.stringify({ text: cleanText, voiceId: botConfig.botVoice || "Joanna" }), signal: abortControllerRef.current.signal }, txId);
+      const response = await fetchWithTrace("/api/tts", { method: "POST", headers: { "Content-Type": "application/json", "x-tenant-id": tenantId }, body: JSON.stringify({ text: cleanText, voiceId: botConfig.botVoice }), signal: abortControllerRef.current.signal }, txId);
 
       if (!response.ok) throw new Error("TTS request failed");
       const blob = await response.blob();
       if (abortControllerRef.current.signal.aborted) return;
 
       const url = URL.createObjectURL(blob); const audio = new Audio(url); window.currentAudio = audio;
-      audio.play().catch((err) => { uiLogger.warn("audio", "playback_blocked", { error: err }); setIsMuted(true); });
-    } catch (error) { if (error.name !== "AbortError") uiLogger.error("tts", "polly_error", { error }); }
+      audio.play().catch((err) => { if (err?.name === "AbortError") return; uiLogger.warn("audio", "playback_blocked", { error: err }); if (err?.name === "NotAllowedError") setIsMuted(true); });
+    } catch (error) { if (error.name !== "AbortError") uiLogger.error("tts", "kokoro_tts_error", { error }); }
   };
 
   const stopSpeech = () => {
@@ -841,7 +650,7 @@ export default function AicyroChatbot({ tenantId: propTenantId, siteMode = false
             botName: data.botName || "Aicyro Front Desk", launcherText: data.launcherText || "Need help?",
             greetingMessage: data.greetingMessage || "Hi! I'm Aicyro's AI Assistant. How can I help you today?",
             botAvatar: data.botAvatar || "ai_spark", customAvatarSvg: data.customAvatarSvg || "",
-            botVoice: data.botVoice || "Joanna", voiceEnabled: voiceState,
+            botVoice: normalizeKokoroVoice(data.botVoice), voiceEnabled: voiceState,
             voiceChatAgent: voiceState,
             photoUploads: photoState,
             enableDirectBooking: directBooking,
@@ -875,20 +684,29 @@ export default function AicyroChatbot({ tenantId: propTenantId, siteMode = false
   useEffect(() => { firebaseDbIdRef.current = firebaseDbId; }, [firebaseDbId]);
   const hasFiredUnload = useRef(false);
   useEffect(() => { leadDataRef.current = leadData; }, [leadData]);
-  useEffect(() => { messagesRef.current = messages; }, [messages]);
+  const savedMessageCountRef = useRef(0);
+  useEffect(() => {
+    messagesRef.current = messages;
+    // New messages since the last save on leave: save again next time the visitor leaves or switches tabs.
+    if (messages.length > savedMessageCountRef.current) hasFiredUnload.current = false;
+  }, [messages]);
 
   useEffect(() => {
     const handleUnload = () => {
       if (hasFiredUnload.current) return;
       const currentLead = leadDataRef.current; const currentMessages = messagesRef.current;
-      if (currentMessages.length > 1 && currentLead.booking_status !== "Meeting Booked") {
+      if (currentMessages.length > 1) {
         hasFiredUnload.current = true;
+        savedMessageCountRef.current = currentMessages.length;
+        // A booked lead keeps its status; it only gets the rest of the conversation.
+        const booked = currentLead.booking_status === "Meeting Booked";
         const currentTranscript = currentMessages.map((m) => `[${m.role.toUpperCase()}]: ${m.text || m.content || "Interaction"}`).join("\n");
         const payload = {
           source: "Website AI Front Desk", source_page: typeof window !== "undefined" ? window.location.href : "Unknown",
           anonId: getOrCreateAnonId() || "unknown", deviceName: getReadableDeviceName(), full_conversation_transcript: currentTranscript,
           conversation_started_at: sessionStartTime, last_interaction_at: new Date().toISOString(), conversation_ended_at: new Date().toISOString(),
-          firebaseId: firebaseDbIdRef.current, ...currentLead, is_abandoned: true, booking_status: "Abandoned Mid-Conversation",
+          firebaseId: firebaseDbIdRef.current, ...currentLead,
+          ...(booked ? {} : { is_abandoned: true, booking_status: "Abandoned Mid-Conversation" }),
         };
         const sanitizedPayload = Object.fromEntries(Object.entries(payload).map(([k, v]) => [k, v === undefined || v === null ? "" : v]));
         fetchWithTrace("/api/leads", { method: "POST", headers: { "Content-Type": "application/json", "x-tenant-id": tenantId }, body: JSON.stringify(sanitizedPayload), keepalive: true }, generateCorrelationId()).catch(() => {});
@@ -916,6 +734,22 @@ export default function AicyroChatbot({ tenantId: propTenantId, siteMode = false
   useEffect(() => {
     if (isOpen && messages.length === 0) { setStep(STEPS.AI_CHAT_MODE); addBotMessage(botConfig.greetingMessage, [], true); }
   }, [isOpen, messages.length, botConfig.greetingMessage]);
+
+  // Opening the widget wakes the voice server (its /health call starts Saad's GPU voice),
+  // so it is ready by the time the visitor starts a call. Repeated at most every 5 minutes
+  // while the widget stays open; the GPU sleeps 15 minutes after its last use.
+  const lastVoiceWakeRef = useRef(0);
+  useEffect(() => {
+    if (!isOpen || !botConfig.voiceChatAgent || !botConfig.voiceEnabled) return undefined;
+    const wake = () => {
+      if (Date.now() - lastVoiceWakeRef.current < 5 * 60 * 1000) return;
+      lastVoiceWakeRef.current = Date.now();
+      fetchWithTrace("/api/voice-health", { method: "GET", timeout: 10000 }, generateCorrelationId()).catch(() => {});
+    };
+    wake();
+    const timer = setInterval(wake, 5 * 60 * 1000);
+    return () => clearInterval(timer);
+  }, [isOpen, botConfig.voiceChatAgent, botConfig.voiceEnabled]);
 
   useEffect(() => {
     if (isOpen && !isProcessing && [STEPS.AI_CHAT_MODE].includes(step) && agentMode === "text" && inputRef.current) { const timer = setTimeout(() => { inputRef.current?.focus(); }, 50); return () => clearTimeout(timer); }
@@ -1288,10 +1122,9 @@ export default function AicyroChatbot({ tenantId: propTenantId, siteMode = false
     uiLogger.info("user_action", "message_submitted", { context: { message: "Text input submitted" } });
     setInputValue("");
     
-    if (agentMode === "voice" && voiceCallRef.current?.dc && voiceCallRef.current.dc.readyState === "open") {
-      setVoiceState("PROCESSING"); addUserMessage(val);
-      voiceCallRef.current.dc.send(JSON.stringify({ type: "conversation.item.create", item: { type: "message", role: "user", content: [{ type: "input_text", text: val }] } }));
-      voiceCallRef.current.dc.send(JSON.stringify({ type: "response.create" }));
+    if (agentMode === "voice" && voiceCallRef.current) {
+      addUserMessage(val);
+      voiceCallRef.current.sendText(val);
       return;
     }
     processUserMessage(val);

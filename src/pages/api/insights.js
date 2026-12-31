@@ -166,7 +166,7 @@ async function handler(req, res, apiLogger) {
     `;
 
     const completion = await openai.chat.completions.create({
-      model: "gpt-4o-mini",
+      model: process.env.OPENAI_LLM_MODEL || "gpt-4.1-mini",
       response_format: { type: "json_object" },
       messages: [
         { role: "system", content: systemPrompt },

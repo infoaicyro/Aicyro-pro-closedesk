@@ -1,45 +1,33 @@
 // src/pages/api/tts.js
-import { PollyClient, SynthesizeSpeechCommand } from "@aws-sdk/client-polly";
+// Text to speech through local Kokoro-82M (kokoro-main/kokoro), defaulting to
+// the custom "sadaqat" voicepack trained on Sadaqat.ogg.
 import { withApiLogger } from "../../lib/apiMiddleware";
-import { Readable } from "stream";
 import { resolveTenantId } from "../../lib/tenantResolver";
 import { recordAuthoritativeAiTrace } from "../../lib/aiTracer";
+import { localSynthesize, resolveKokoroVoice } from "../../lib/localVoice";
 import {
   validateRequestBodySize,
   acquireConcurrencySlot,
   checkAndReserveBudget,
 } from "../../lib/publicEndpointGuard";
 
-// OpenAI realtime voice name -> closest Amazon Polly neural voice. Keep in step
-// with POLLY_TO_REALTIME in src/lib/ruleBook.js, which maps the other direction.
-const REALTIME_TO_POLLY = {
-  marin: "Ruth",
-  ash: "Matthew",
-  coral: "Joanna",
-  shimmer: "Salli",
-  echo: "Justin",
-  cedar: "Stephen",
-  alloy: "Matthew",
-  ballad: "Stephen",
-  sage: "Joanna",
-  verse: "Justin",
-};
-
 export const config = {
   api: {
     bodyParser: {
-      sizeLimit: '16kb',
+      sizeLimit: "16kb",
     },
   },
 };
 
-const polly = new PollyClient({
-  region: process.env.CUSTOM_AWS_REGION || "us-east-1",
-  credentials: {
-    accessKeyId: process.env.CUSTOM_AWS_ACCESS_KEY_ID || "test_key",
-    secretAccessKey: process.env.CUSTOM_AWS_SECRET_ACCESS_KEY || "test_secret",
-  },
-});
+const MAX_TTS_CHARS = 1000;
+
+function cleanForSpeech(text) {
+  return String(text)
+    .replace(/\|/g, " ")
+    .replace(/[*_`#>]+/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
 
 async function handler(req, res, apiLogger) {
   if (req.method !== "POST") {
@@ -49,20 +37,25 @@ async function handler(req, res, apiLogger) {
   // 1. Enforce 16KB body size cap (returns 413)
   if (!validateRequestBodySize(req, res, 16384)) return;
 
-  const { text, voiceId = "Joanna" } = req.body || {};
+  const { text, voiceId, speed, fast } = req.body || {};
 
   // 2. Validate payload fields (returns 400)
   if (!text || typeof text !== "string" || text.trim().length === 0) {
     return res.status(400).json({ error: "text required as a non-empty string", code: "INVALID_PAYLOAD" });
   }
-  if (text.length > 4096) {
-    return res.status(400).json({ error: "text exceeds maximum length of 4096 characters", code: "INVALID_PAYLOAD" });
+  if (text.length > MAX_TTS_CHARS) {
+    return res.status(400).json({ error: `text exceeds maximum length of ${MAX_TTS_CHARS} characters`, code: "INVALID_PAYLOAD" });
+  }
+
+  const spoken = cleanForSpeech(text);
+  if (!spoken) {
+    return res.status(400).json({ error: "text has nothing to speak", code: "INVALID_PAYLOAD" });
   }
 
   const tenantId = resolveTenantId(req) || "default";
 
   // 3. Concurrency check (returns 429)
-  const concurrency = acquireConcurrencySlot(tenantId, 5);
+  const concurrency = acquireConcurrencySlot(tenantId, 8);
   if (!concurrency.allowed) {
     return res.status(429).json({ error: concurrency.error, code: "CONCURRENCY_LIMIT_EXCEEDED", tenantId });
   }
@@ -75,32 +68,23 @@ async function handler(req, res, apiLogger) {
   }
 
   const startTime = Date.now();
+  const resolvedVoice = resolveKokoroVoice(voiceId);
 
   try {
-    // botVoice is shared: the realtime voice agent uses OpenAI voice names, while
-    // this endpoint speaks to Amazon Polly, which does not know any of them. Only
-    // "ash" was handled before, so selecting any other realtime voice sent an
-    // unknown VoiceId to Polly and failed read-aloud. Map them all.
-    let safeVoiceId = REALTIME_TO_POLLY[String(voiceId).toLowerCase()] || voiceId;
-
-    const command = new SynthesizeSpeechCommand({
-      Engine: "neural",
-      LanguageCode: "en-US",
-      OutputFormat: "mp3",
-      Text: text,
-      VoiceId: safeVoiceId,
+    const upstream = await localSynthesize(spoken, {
+      voiceId: resolvedVoice,
+      speed: typeof speed === "number" && Number.isFinite(speed) ? speed : 1.0,
+      fast: fast === true, // first short piece of a voice reply: fewer steps, ready sooner
     });
-
-    const response = await polly.send(command);
+    const wavBuffer = Buffer.from(await upstream.arrayBuffer());
     const duration_ms = Date.now() - startTime;
 
-    budget.commit(200);
+    budget.commit(0);
     concurrency.release();
 
-    // 🚨 REQUIREMENT: TTS returns byte stream without token count. Record tokens explicitly as "unknown" (never 0)
     recordAuthoritativeAiTrace({
-      provider: "aws-polly",
-      model: safeVoiceId,
+      provider: "local-kokoro",
+      model: resolvedVoice,
       tenantId,
       sessionId: req.body?.session_id || "tts_preview",
       operation: "tts",
@@ -108,26 +92,26 @@ async function handler(req, res, apiLogger) {
         total_tokens: "unknown",
         prompt_tokens: "unknown",
         completion_tokens: "unknown",
-        characters: text.length,
+        characters: spoken.length,
       },
       status: "completed",
-      estimatedCostUsd: Number((text.length * 0.000016).toFixed(6)), // AWS Polly Neural ~$16 per 1M characters
+      estimatedCostUsd: 0,
       duration_ms,
     });
 
-    res.setHeader("Content-Type", "audio/mpeg");
-
-    if (response.AudioStream instanceof Readable) {
-      response.AudioStream.pipe(res);
-    } else {
-      const stream = Readable.from(response.AudioStream);
-      stream.pipe(res);
-    }
+    res.setHeader("Server-Timing", `kokoro;dur=${duration_ms}`);
+    res.setHeader("Content-Type", upstream.headers.get("content-type") || "audio/wav");
+    res.setHeader("Content-Length", String(wavBuffer.length));
+    res.setHeader("Cache-Control", "no-store");
+    return res.status(200).send(wavBuffer);
   } catch (error) {
     budget.commit(0);
     concurrency.release();
-    apiLogger.error("AWS Polly Error:", error);
-    res.status(500).json({ error: "Text-to-Speech failed", details: error.message });
+    apiLogger.error("Local Kokoro TTS Error:", error);
+    if (error?.code === "VOICE_TIMEOUT" || error?.name === "TimeoutError") {
+      return res.status(504).json({ error: "The voice server took too long to respond.", code: "VOICE_TIMEOUT" });
+    }
+    res.status(502).json({ error: "Local Kokoro Text-to-Speech failed. Ensure the local voice server is running." });
   }
 }
 

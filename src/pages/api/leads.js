@@ -179,7 +179,7 @@ async function handler(req, res, apiLogger) {
           const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
           
           const llmPromise = openai.chat.completions.create({
-            model: "gpt-4o-mini",
+            model: process.env.OPENAI_LLM_MODEL || "gpt-4.1-mini",
             messages: [
               {
                 role: "system",
@@ -196,7 +196,7 @@ async function handler(req, res, apiLogger) {
 
           // 🔥 BONUS: Wrap the abandoned summary inside our AI Tracer from Ticket 5!
           const completion = await traceAiExecution(apiLogger, llmPromise, {
-            ai_model: "gpt-4o-mini",
+            ai_model: process.env.OPENAI_LLM_MODEL || "gpt-4.1-mini",
             prompt_version: "abandoned_summary_v1",
             conversation_state: "abandoned_chat",
             detected_intent: "summarize",

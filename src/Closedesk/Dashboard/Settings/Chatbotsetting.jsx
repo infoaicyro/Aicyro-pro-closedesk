@@ -4,6 +4,7 @@
 import { useState, useEffect } from "react";
 import { CircleAlert, CircleCheck, Plus, Volume2, X } from "lucide-react";
 import { db } from "../../../lib/firebase";
+import { DEFAULT_KOKORO_VOICE, normalizeKokoroVoice } from "../../../lib/kokoroVoices";
 import { ref, set, get } from "firebase/database";
 
 // 🔥 TICKET 14
@@ -44,20 +45,6 @@ const InfoTooltip = ({ text }) => (
   </span>
 );
 
-// Voices the OpenAI Realtime API accepts for the live voice agent.
-// Mirrors REALTIME_VOICES in src/lib/ruleBook.js; keep the two in step.
-const REALTIME_VOICE_OPTIONS = [
-  { value: "alloy", label: "Alloy" },
-  { value: "ash", label: "Ash" },
-  { value: "ballad", label: "Ballad" },
-  { value: "cedar", label: "Cedar" },
-  { value: "coral", label: "Coral" },
-  { value: "echo", label: "Echo" },
-  { value: "marin", label: "Marin" },
-  { value: "sage", label: "Sage" },
-  { value: "shimmer", label: "Shimmer" },
-  { value: "verse", label: "Verse" },
-];
 
 export default function ChatbotSettings({ onNavigate }) {
   const [isLoading, setIsLoading] = useState(true);
@@ -85,9 +72,11 @@ export default function ChatbotSettings({ onNavigate }) {
     additionalConversationalRules:
       "1. Acknowledge user input before asking the next question.\n2. Keep responses brief but warm.",
     tone: "Warm, Conversational & Human-like",
-    botVoice: "ash",
-    // Realtime voice agent voice. Kept separate from botVoice because botVoice
-    // drives Amazon Polly read-aloud, which does not accept OpenAI voice names.
+    // Local Kokoro TTS voicepack used for live voice calls, read-aloud,
+    // and the Test voice button (default: trained "sadaqat" voice).
+    botVoice: DEFAULT_KOKORO_VOICE,
+    // Stale: the voice the old OpenAI Realtime agent used. Nothing reads it now,
+    // and it is kept only so saving does not wipe it from existing configs.
     voiceAgentVoice: "marin",
     basePrompt:
       "Act as a friendly, human-like concierge. Build rapport and naturally weave your questions into a conversational flow. Avoid sounding like a strict robotic form.",
@@ -108,7 +97,7 @@ export default function ChatbotSettings({ onNavigate }) {
     enableDirectBooking: true,
     calendarActive: true,
     unavailableBehavior: "collect_lead",
-    aiModel: "gpt-4o-mini",
+    aiModel: "gpt-4.1-mini",
     temperature: 0.4, 
     strictValidation: false,
     voiceChatAgent: true,
@@ -149,6 +138,7 @@ export default function ChatbotSettings({ onNavigate }) {
           setConfig((prev) => ({
             ...prev,
             ...data,
+            botVoice: normalizeKokoroVoice(data.botVoice),
             enableDirectBooking: directBooking,
             calendarActive: calActive,
             voiceChatAgent: voiceVal,
@@ -252,7 +242,7 @@ export default function ChatbotSettings({ onNavigate }) {
       customRules: ensureValue(config.customRules),
       additionalConversationalRules: ensureValue(config.additionalConversationalRules),
       tone: ensureValue(config.tone),
-      botVoice: ensureValue(config.botVoice),
+      botVoice: normalizeKokoroVoice(config.botVoice),
       voiceAgentVoice: ensureValue(config.voiceAgentVoice),
       basePrompt: ensureValue(config.basePrompt),
       leadCaptureFields: ensureArray(config.leadCaptureFields),
@@ -535,7 +525,7 @@ export default function ChatbotSettings({ onNavigate }) {
                 <div className="flex items-center justify-between gap-3">
                   <span className="cd-label inline-flex items-center">
                     Bot Voice
-                    <InfoTooltip text="The vocal identity used if the chatbot responds via audio." />
+                    <InfoTooltip text="The desk always speaks in Saad's cloned voice: live voice calls, read-aloud in text chat, and the Test voice button." />
                   </span>
                   <button
                     type="button"
@@ -557,44 +547,9 @@ export default function ChatbotSettings({ onNavigate }) {
                     )}
                   </button>
                 </div>
-                <select
-                  name="botVoice"
-                  value={config.botVoice}
-                  onChange={handleInputChange}
-                  aria-label="Bot Voice"
-                  className="cd-select"
-                >
-                  <option value="ash">Ash (Balanced & Clear)</option>
-                  <option value="Joanna">Joanna (Female, US)</option>
-                  <option value="Matthew">Matthew (Male, US)</option>
-                  <option value="Salli">Salli (Female, US)</option>
-                  <option value="Justin">Justin (Male, US)</option>
-                  <option value="Ruth">Ruth (Female, US)</option>
-                  <option value="Stephen">Stephen (Male, US)</option>
-                </select>
+                <p className="cd-meta">Saad (custom cloned voice)</p>
               </div>
 
-              <div className="flex flex-col gap-2">
-                <div className="flex items-center justify-between gap-3">
-                  <span className="cd-label inline-flex items-center">
-                    Voice Agent Voice
-                    <InfoTooltip text="The voice the live AI voice agent speaks with during a call. Separate from Bot Voice, which is only used for text read-aloud." />
-                  </span>
-                </div>
-                <select
-                  name="voiceAgentVoice"
-                  value={config.voiceAgentVoice || "marin"}
-                  onChange={handleInputChange}
-                  aria-label="Voice Agent Voice"
-                  className="cd-select"
-                >
-                  {REALTIME_VOICE_OPTIONS.map((option) => (
-                    <option key={option.value} value={option.value}>
-                      {option.label}
-                    </option>
-                  ))}
-                </select>
-              </div>
             </div>
           </section>
 
@@ -664,7 +619,8 @@ export default function ChatbotSettings({ onNavigate }) {
                     onChange={handleInputChange}
                     className="cd-select"
                   >
-                    <option value="gpt-4o-mini">gpt-4o-mini (Fastest)</option>
+                    <option value="gpt-4.1-mini">gpt-4.1-mini (Active Pipeline Default)</option>
+                    <option value="gpt-4o-mini">gpt-4o-mini (Legacy)</option>
                     <option value="gpt-4o">gpt-4o (High Logic)</option>
                     <option value="gpt-4-turbo">gpt-4-turbo</option>
                     <option value="gpt-4">gpt-4 (Standard)</option>

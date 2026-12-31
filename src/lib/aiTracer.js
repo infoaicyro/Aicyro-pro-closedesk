@@ -21,11 +21,17 @@ export function estimateLlmCost(model, promptTokens, completionTokens) {
   }
 
   const modelLower = String(model || "").toLowerCase();
-  // Standard OpenAI Pricing (as of 2026 reference baselines)
-  let promptRatePerM = 0.15; // default gpt-4o-mini ($0.15 / 1M prompt tokens)
-  let completionRatePerM = 0.60; // default gpt-4o-mini ($0.60 / 1M completion tokens)
+  // Standard OpenAI Pricing (2026 reference baselines)
+  let promptRatePerM = 0.40; // default gpt-4.1-mini ($0.40 / 1M prompt tokens)
+  let completionRatePerM = 1.60; // default gpt-4.1-mini ($1.60 / 1M completion tokens)
 
-  if (modelLower.includes("gpt-4o") && !modelLower.includes("mini")) {
+  if (modelLower.includes("gpt-4.1") && !modelLower.includes("mini") && !modelLower.includes("nano")) {
+    promptRatePerM = 2.00;
+    completionRatePerM = 8.00;
+  } else if (modelLower.includes("gpt-4o-mini")) {
+    promptRatePerM = 0.15;
+    completionRatePerM = 0.60;
+  } else if (modelLower.includes("gpt-4o") && !modelLower.includes("mini")) {
     promptRatePerM = 2.50;
     completionRatePerM = 10.00;
   } else if (modelLower.includes("vision")) {

@@ -1,7 +1,7 @@
 // src/lib/visionRuleBook.js
 
 export const VISION_POLICY_VERSION = "1.1.0";
-export const VISION_DEFAULT_MODEL = "gpt-4o-mini";
+export const VISION_DEFAULT_MODEL = process.env.OPENAI_LLM_MODEL || "gpt-4.1-mini";
 
 export function getVisionSystemPrompt(businessContext = {}) {
   const companyName = businessContext.business_name || "Aicyro";
